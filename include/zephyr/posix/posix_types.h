@@ -104,14 +104,18 @@ typedef struct pthread_attr pthread_attr_t;
 BUILD_ASSERT(sizeof(pthread_attr_t) >= sizeof(struct pthread_attr));
 #endif
 
+#if !defined(CONFIG_NEWLIB_LIBC)
 typedef uint32_t pthread_t;
+#endif
 typedef uint32_t pthread_spinlock_t;
 
 /* Semaphore */
 typedef struct k_sem sem_t;
 
 /* Mutex */
+#if !defined(CONFIG_NEWLIB_LIBC)
 typedef uint32_t pthread_mutex_t;
+#endif
 
 struct pthread_mutexattr {
 	unsigned char type: 2;
@@ -123,7 +127,9 @@ BUILD_ASSERT(sizeof(pthread_mutexattr_t) >= sizeof(struct pthread_mutexattr));
 #endif
 
 /* Condition variables */
+#if !defined(CONFIG_NEWLIB_LIBC)
 typedef uint32_t pthread_cond_t;
+#endif
 
 struct pthread_condattr {
 	clockid_t clock;
