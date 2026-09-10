@@ -8,13 +8,13 @@
 
 	chosen {
 		zephyr,sram = &sram0;
-		zephyr,shell-uart = &dwuart8;
-		zephyr,console = &dwuart8;
+		zephyr,shell-uart = &dwuart12;
+		zephyr,console = &dwuart12;
 	};
 
 };
 
-&dwuart8 {
+&dwuart12 {
 	status = "okay";
-	current-speed = <250000>;
+	current-speed = <115200>;
 };
