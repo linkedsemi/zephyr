@@ -53,7 +53,7 @@ status_t ls_otbn_imem_sec_wipe(const struct device *dev)
         return -1;
     }
 
-    HAL_OTBN_CMD_Write_Polling(HAL_OTBN_CMD_SEC_WIPE_IMEM);
+    OTBN_CMD_Write_Polling(OTBN_CMD_SEC_WIPE_IMEM);
 
     return 0;
 }
@@ -67,7 +67,7 @@ status_t ls_otbn_dmem_sec_wipe(const struct device *dev)
         return -1;
     }
 
-    HAL_OTBN_CMD_Write_Polling(HAL_OTBN_CMD_SEC_WIPE_DMEM);
+    OTBN_CMD_Write_Polling(OTBN_CMD_SEC_WIPE_DMEM);
 
     return 0;
 }
@@ -79,7 +79,7 @@ status_t ls_otbn_execute(const struct device *dev)
         return -1;
     }
 
-    HAL_OTBN_CMD_Write_Polling(HAL_OTBN_CMD_EXECUTE);
+    OTBN_CMD_Write_Polling(OTBN_CMD_EXECUTE);
 
     return 0;
 }
@@ -213,7 +213,7 @@ static int ls_otbn_init(const struct device *dev)
         SYSC_SEC_CPU->INTR_CLR_MSK = FIELD_BUILD(SYSC_SEC_CPU_I_EDN_RND_REQ, 1) |
                               FIELD_BUILD(SYSC_SEC_CPU_I_EDN_URND_REQ, 1) |
                               FIELD_BUILD(SYSC_SEC_CPU_I_OTBN_OTP_REQ, 1);
-    SYSC_SEC_CPU->INTR_CTRL_INTR_MSK = FIELD_BUILD(SYSC_SEC_CPU_I_EDN_RND_REQ, 1) |
+    SYSC_SEC_CPU->INTR_CTRL_INTR_MSK |= FIELD_BUILD(SYSC_SEC_CPU_I_EDN_RND_REQ, 1) |
                               FIELD_BUILD(SYSC_SEC_CPU_I_EDN_URND_REQ, 1) |
                               FIELD_BUILD(SYSC_SEC_CPU_I_OTBN_OTP_REQ, 1);
 

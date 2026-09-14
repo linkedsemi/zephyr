@@ -6,13 +6,22 @@
 #if defined(CONFIG_RESET)
 #include <zephyr/drivers/reset.h>
 #endif
-
 #if defined(CONFIG_CLOCK_CONTROL)
 #include <soc_clock.h>
 #include <zephyr/drivers/clock_control.h>
 #endif
-
 #include "field_manipulate.h"
+
+#if defined(CONFIG_UDC_DRIVER_LOG_LEVEL) && CONFIG_UDC_DRIVER_LOG_LEVEL != LOG_LEVEL_NONE
+#define CHOSEN_CONSOLE DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_console), zephyr_cdc_acm_uart)
+#define CHOSEN_SHELL   DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_shell_uart), zephyr_cdc_acm_uart)
+#if (CHOSEN_CONSOLE && defined(CONFIG_LOG_BACKEND_UART)) || \
+	(CHOSEN_SHELL && defined(CONFIG_SHELL_LOG_BACKEND))
+#warning "CONFIG_UDC_DRIVER_LOG_LEVEL forced to LOG_LEVEL_NONE"
+#undef CONFIG_UDC_DRIVER_LOG_LEVEL
+#define CONFIG_UDC_DRIVER_LOG_LEVEL LOG_LEVEL_NONE
+#endif
+#endif
 
 LOG_MODULE_REGISTER(udc_dwc3, CONFIG_UDC_DRIVER_LOG_LEVEL);
 
@@ -446,73 +455,9 @@ LOG_MODULE_REGISTER(udc_dwc3, CONFIG_UDC_DRIVER_LOG_LEVEL);
 #define DWC3_DEV_IMOD_INTERVAL_SHIFT 0
 #define DWC3_DEV_IMOD_INTERVAL_MASK  (0xffff << 0)
 
-/* OTG Configuration Register */
-#define DWC3_OCFG_DISPWRCUTTOFF BIT(5)
-#define DWC3_OCFG_HIBDISMASK    BIT(4)
-#define DWC3_OCFG_SFTRSTMASK    BIT(3)
-#define DWC3_OCFG_OTGVERSION    BIT(2)
-#define DWC3_OCFG_HNPCAP        BIT(1)
-#define DWC3_OCFG_SRPCAP        BIT(0)
-
-/* OTG CTL Register */
-#define DWC3_OCTL_OTG3GOERR      BIT(7)
-#define DWC3_OCTL_PERIMODE       BIT(6)
-#define DWC3_OCTL_PRTPWRCTL      BIT(5)
-#define DWC3_OCTL_HNPREQ         BIT(4)
-#define DWC3_OCTL_SESREQ         BIT(3)
-#define DWC3_OCTL_TERMSELIDPULSE BIT(2)
-#define DWC3_OCTL_DEVSETHNPEN    BIT(1)
-#define DWC3_OCTL_HSTSETHNPEN    BIT(0)
-
-/* OTG Event Register */
-#define DWC3_OEVT_DEVICEMODE     BIT(31)
-#define DWC3_OEVT_XHCIRUNSTPSET  BIT(27)
-#define DWC3_OEVT_DEVRUNSTPSET   BIT(26)
-#define DWC3_OEVT_HIBENTRY       BIT(25)
-#define DWC3_OEVT_CONIDSTSCHNG   BIT(24)
-#define DWC3_OEVT_HRRCONFNOTIF   BIT(23)
-#define DWC3_OEVT_HRRINITNOTIF   BIT(22)
-#define DWC3_OEVT_ADEVIDLE       BIT(21)
-#define DWC3_OEVT_ADEVBHOSTEND   BIT(20)
-#define DWC3_OEVT_ADEVHOST       BIT(19)
-#define DWC3_OEVT_ADEVHNPCHNG    BIT(18)
-#define DWC3_OEVT_ADEVSRPDET     BIT(17)
-#define DWC3_OEVT_ADEVSESSENDDET BIT(16)
-#define DWC3_OEVT_BDEVBHOSTEND   BIT(11)
-#define DWC3_OEVT_BDEVHNPCHNG    BIT(10)
-#define DWC3_OEVT_BDEVSESSVLDDET BIT(9)
-#define DWC3_OEVT_BDEVVBUSCHNG   BIT(8)
-#define DWC3_OEVT_BSESSVLD       BIT(3)
-#define DWC3_OEVT_HSTNEGSTS      BIT(2)
-#define DWC3_OEVT_SESREQSTS      BIT(1)
-#define DWC3_OEVT_ERROR          BIT(0)
-
-/* OTG Event Enable Register */
-#define DWC3_OEVTEN_XHCIRUNSTPSETEN  BIT(27)
-#define DWC3_OEVTEN_DEVRUNSTPSETEN   BIT(26)
-#define DWC3_OEVTEN_HIBENTRYEN       BIT(25)
-#define DWC3_OEVTEN_CONIDSTSCHNGEN   BIT(24)
-#define DWC3_OEVTEN_HRRCONFNOTIFEN   BIT(23)
-#define DWC3_OEVTEN_HRRINITNOTIFEN   BIT(22)
-#define DWC3_OEVTEN_ADEVIDLEEN       BIT(21)
-#define DWC3_OEVTEN_ADEVBHOSTENDEN   BIT(20)
-#define DWC3_OEVTEN_ADEVHOSTEN       BIT(19)
-#define DWC3_OEVTEN_ADEVHNPCHNGEN    BIT(18)
-#define DWC3_OEVTEN_ADEVSRPDETEN     BIT(17)
-#define DWC3_OEVTEN_ADEVSESSENDDETEN BIT(16)
-#define DWC3_OEVTEN_BDEVBHOSTENDEN   BIT(11)
-#define DWC3_OEVTEN_BDEVHNPCHNGEN    BIT(10)
-#define DWC3_OEVTEN_BDEVSESSVLDDETEN BIT(9)
-#define DWC3_OEVTEN_BDEVVBUSCHNGEN   BIT(8)
-
-/* OTG Status Register */
-#define DWC3_OSTS_DEVRUNSTP       BIT(13)
-#define DWC3_OSTS_XHCIRUNSTP      BIT(12)
-#define DWC3_OSTS_PERIPHERALSTATE BIT(4)
-#define DWC3_OSTS_XHCIPRTPOWER    BIT(3)
-#define DWC3_OSTS_BSESVLD         BIT(2)
-#define DWC3_OSTS_VBUSVLD         BIT(1)
-#define DWC3_OSTS_CONIDSTS        BIT(0)
+/* In response to Start Transfer */
+#define DEPEVT_TRANSFER_NO_RESOURCE	1
+#define DEPEVT_TRANSFER_BUS_EXPIRY	2
 
 /*
  * Test Mode Selectors
@@ -540,6 +485,7 @@ LOG_MODULE_REGISTER(udc_dwc3, CONFIG_UDC_DRIVER_LOG_LEVEL);
 /* Control-only Status */
 #define DEPEVT_STATUS_CONTROL_DATA   1
 #define DEPEVT_STATUS_CONTROL_STATUS 2
+#define DEPEVT_STATUS_CONTROL_PHASE(n) ((n) & 0x3)
 
 #define DWC3_GEVNTCOUNT_MASK    0xfffc
 
@@ -856,6 +802,8 @@ struct udc_dwc3_data {
     enum udc_bus_speed speed;
     struct k_thread thread;
     int8_t ep_res_index[DWC_USB3_NUM_EPS];
+    bool ep_res_allocated[DWC_USB3_NUM_EPS];
+    bool xfer_res_initialized;
     union evt_buf_u evt_buf[EVT_BUF_LENGTH_WORDS];
     struct k_sem ep0_sync;
     bool connect;
@@ -868,21 +816,8 @@ static int dwc3_ctrl_feed_dout(const struct device *dev, const size_t length, en
 static enum udc_bus_speed udc_dwc3_device_speed(const struct device *dev)
 {
     LOG_DBG("%s udc device speed", dev->name);
-    const struct udc_dwc3_config *config = dev->config;
-    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
-    enum udc_bus_speed speed = UDC_BUS_UNKNOWN;
-    switch (dwc3_dev->DCFG & DWC3_DCFG_SPEED_MASK) {
-    case DWC3_DCFG_FULLSPEED:
-        speed = UDC_BUS_SPEED_FS;
-        break;
-    case DWC3_DCFG_HIGHSPEED:
-        speed = UDC_BUS_SPEED_HS;
-        break;
-    case DWC3_DCFG_SUPERSPEED:
-        speed = UDC_BUS_SPEED_SS;
-        break;
-    }
-    return speed;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    return dwc3_data->speed;
 }
 
 static void dwc3_prepare_one_trb(struct dwc3_trb *trb, void *buf_ptr, uint32_t size, enum TRB_Control trbctl, bool chain)
@@ -906,14 +841,16 @@ static void dwc3_prepare_one_trb(struct dwc3_trb *trb, void *buf_ptr, uint32_t s
     trb->trbsts = 0;
 }
 
-static void dwc3_dep_command(struct dwc3_dev_reg *reg, uint8_t phy_ep_idx, union dep_command *cmd, const union dep_command_param *param)
+static int dwc3_dep_command(struct dwc3_dev_reg *reg, uint8_t phy_ep_idx, union dep_command *cmd, const union dep_command_param *param)
 {
-    reg->DEP[phy_ep_idx].CMDPAR0 = param->param[0];
-    reg->DEP[phy_ep_idx].CMDPAR1 = param->param[1];
-    reg->DEP[phy_ep_idx].CMDPAR2 = param->param[2];
-    reg->DEP[phy_ep_idx].CMD = cmd->val;
-    while (reg->DEP[phy_ep_idx].CMD & DWC3_DEPCMD_CMDACT);
-    cmd->val = reg->DEP[phy_ep_idx].CMD;
+	reg->DEP[phy_ep_idx].CMDPAR0 = param->param[0];
+	reg->DEP[phy_ep_idx].CMDPAR1 = param->param[1];
+	reg->DEP[phy_ep_idx].CMDPAR2 = param->param[2];
+	reg->DEP[phy_ep_idx].CMD = cmd->val;
+	while (reg->DEP[phy_ep_idx].CMD & DWC3_DEPCMD_CMDACT);
+	cmd->val = reg->DEP[phy_ep_idx].CMD;
+
+	return DWC3_DEPCMD_STATUS(cmd->val);
 }
 
 static void dwc3_dep_start_config(struct dwc3_dev_reg *reg, uint8_t XferRscIdx)
@@ -947,18 +884,64 @@ static void dwc3_dep_config(struct dwc3_dev_reg *reg, uint8_t phy_ep_idx, const 
     dwc3_dep_command(reg, phy_ep_idx, &cmd, param);
 }
 
-static void dwc3_dep_xfer_resource(struct dwc3_dev_reg *reg, uint8_t phy_ep_idx, const union dep_command_param *param)
+static int dwc3_dep_xfer_resource(struct dwc3_dev_reg *reg, uint8_t phy_ep_idx, const union dep_command_param *param)
 {
+    uint32_t retry = 50000;
+    uint32_t value;
+    int ret = -1;
+
     union dep_command cmd = {
         .cmd = {
             .cmdact = 1,
             .cmdtyp = DWC3_DEPCMD_SETTRANSFRESOURCE,
         },
     };
-    dwc3_dep_command(reg, phy_ep_idx, &cmd, param);
+
+    reg->DEP[phy_ep_idx].CMDPAR0 = param->param[0];
+    reg->DEP[phy_ep_idx].CMDPAR1 = param->param[1];
+    reg->DEP[phy_ep_idx].CMDPAR2 = param->param[2];
+    reg->DEP[phy_ep_idx].CMD = cmd.val;
+
+    do {
+        /*
+            In response to a Start Transfer command:
+            ■ [15:12]:
+                ❑ 4’h2: Indicates expiry of the bus time reflected in the Start Transfer command.
+                ❑ 4’h1: Indicates there is no transfer resource available on the endpoint.
+            In response to a Set Transfer Resource (DEPXFERCFG) command:
+            ■ [15:12]:
+                ❑ 4'h1: Indicates an error has occurred because software is requesting more transfer resources to be
+                assigned than have been configured in the hardware.
+            In response to a End Transfer command:
+            ■ [15:12]:
+                ❑ 4'h1: Indicates an invalid transfer resource was specified
+        */
+        value = reg->DEP[phy_ep_idx].CMD;
+        if (!(value & DWC3_DEPCMD_CMDACT)) {
+            switch (DWC3_DEPCMD_STATUS(value))
+            {
+            case 0:
+                ret = 0;
+                break;
+            case DEPEVT_TRANSFER_NO_RESOURCE:
+                LOG_WRN("DEPEVT_TRANSFER_NO_RESOURCE\n");
+                ret = -EINVAL;
+                break;
+            case DEPEVT_TRANSFER_BUS_EXPIRY:
+                ret = -EAGAIN;
+                LOG_WRN("DEPEVT_TRANSFER_BUS_EXPIRY\n");
+                break;
+            default:
+                LOG_WRN("UNKNOWN cmd status\n");
+            }
+            break;
+        }
+    } while (--retry);
+
+    return ret;
 }
 
-static void dwc3_dep_start_transfer(const struct device *dev, uint8_t phy_ep_idx, void *td_addr, uint16_t stream_id)
+static int dwc3_dep_start_transfer(const struct device *dev, uint8_t phy_ep_idx, void *td_addr, uint16_t stream_id)
 {
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
     const struct udc_dwc3_config *config = dev->config;
@@ -977,8 +960,57 @@ static void dwc3_dep_start_transfer(const struct device *dev, uint8_t phy_ep_idx
             .td_addr_high = 0,
         },
     };
-    dwc3_dep_command(reg, phy_ep_idx, &cmd, &param);
+    int status = dwc3_dep_command(reg, phy_ep_idx, &cmd, &param);
+
+    switch (status) {
+    case 0:
+        break;
+    case DEPEVT_TRANSFER_NO_RESOURCE:
+        LOG_WRN("DEPEVT_TRANSFER_NO_RESOURCE on phy ep %u", phy_ep_idx);
+        return -EINVAL;
+    case DEPEVT_TRANSFER_BUS_EXPIRY:
+        LOG_WRN("DEPEVT_TRANSFER_BUS_EXPIRY on phy ep %u", phy_ep_idx);
+        return -EAGAIN;
+    default:
+        LOG_WRN("Unknown Start Transfer status %d on phy ep %u",
+            status, phy_ep_idx);
+        return -EIO;
+    }
+
     dwc3_data->ep_res_index[phy_ep_idx] = DWC3_DEPCMD_GET_RSC_IDX(cmd.val);
+
+    return 0;
+}
+
+static int dwc3_dep_end_transfer(const struct device *dev, uint8_t phy_ep_idx, int8_t resource_index, bool force_rm)
+{
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    const struct udc_dwc3_config *config = dev->config;
+    struct dwc3_dev_reg *reg = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    union dep_command_param param = {0};
+    union dep_command cmd = {
+        .cmd = {
+            .commandparam = (uint16_t)resource_index,
+            .cmdioc = 0,
+            .cmdact = 1,
+            .hipri_forcerm = force_rm,
+            .cmdtyp = DWC3_DEPCMD_ENDTRANSFER,
+        },
+    };
+
+    if (resource_index < 0) {
+        return 0;
+    }
+
+    dwc3_dep_command(reg, phy_ep_idx, &cmd, &param);
+    /* ENDTRANSFER without CMDIOC only guarantees CMDACT is cleared, not that
+     * the controller has fully stopped DMA and released the transfer resource.
+     * Give it a moment before allowing the endpoint/TRBs to be reused.
+     */
+    k_busy_wait(1000);
+    dwc3_data->ep_res_index[phy_ep_idx] = -1;
+
+    return 0;
 }
 
 #define DEPCFG_POR(EPDir)                        \
@@ -1026,12 +1058,15 @@ static void dwc3_ep0_setup_phase(const struct device *dev, const union evt_buf_u
     struct net_buf *buf = udc_buf_get(dev, USB_CONTROL_EP_OUT);
     const struct udc_dwc3_config *config = dev->config;
     struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    struct usb_setup_packet *setup;
 
     udc_ep_buf_set_setup(buf);
     net_buf_add(buf, 8);
 
     sys_cache_data_invd_range(buf->data, buf->len);
     LOG_HEXDUMP_DBG(buf->data, buf->len, "setup token");
+    setup = (struct usb_setup_packet *)buf->data;
+
     /* Update to next stage of control transfer */
     udc_ctrl_update_stage(dev, buf);
 
@@ -1039,17 +1074,26 @@ static void dwc3_ep0_setup_phase(const struct device *dev, const union evt_buf_u
         dwc3_data->ep0_state = EP0_DATA_PHASE;
         dwc3_data->three_stage_setup = 1;
         dwc3_data->ep0_expect_in = 0;
-        if (dwc3_ctrl_feed_dout(dev, 64, TRB_Control_Data) == -ENOMEM) {
-            udc_submit_ep_event(dev, buf, -ENOMEM);
-        }
+        /* prepare EP0 OUT data TRB to receive control data */
+        dwc3_ctrl_feed_dout(dev, 64, TRB_Control_Data);
     } else if (udc_ctrl_stage_is_data_in(dev)) {
         dwc3_data->ep0_state = EP0_DATA_PHASE;
         dwc3_data->three_stage_setup = 1;
         dwc3_data->ep0_expect_in = 1;
+        /* allocate control IN data buffer and submit setup event to upper layer */
         udc_ctrl_submit_s_in_status(dev);
     } else {
-        if (((struct usb_setup_packet *)buf->data)->bRequest == USB_SREQ_SET_ADDRESS) {
-            uint16_t addr = ((struct usb_setup_packet *)buf->data)->wValue;
+        if (setup->bRequest == USB_SREQ_SET_CONFIGURATION) {
+            if (!dwc3_data->xfer_res_initialized) {
+                dwc3_dep_start_config(dwc3_dev, 2);
+                for (int i = 2; i < DWC_USB3_NUM_EPS; i++) {
+                    dwc3_data->ep_res_allocated[i] = false;
+                    dwc3_data->ep_res_index[i] = -1;
+                }
+                dwc3_data->xfer_res_initialized = true;
+            }
+        } else if (setup->bRequest == USB_SREQ_SET_ADDRESS) {
+            uint16_t addr = setup->wValue;
             uint32_t reg = dwc3_dev->DCFG;
             reg &= ~(DWC3_DCFG_DEVADDR_MASK);
             reg |= DWC3_DCFG_DEVADDR(addr);
@@ -1135,6 +1179,8 @@ static void dwc3_ep0_xfer_complete(const struct device *dev, const union evt_buf
 {
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
 
+    dwc3_data->ep_res_index[evt->depevt.phy_ep_num] = -1;
+
     switch (dwc3_data->ep0_state) {
     case EP0_SETUP_PHASE:
         LOG_DBG("EP0_SETUP_PHASE!!");
@@ -1153,23 +1199,11 @@ static void dwc3_ep0_xfer_complete(const struct device *dev, const union evt_buf
     }
 }
 
-static void dwc3_ep0_end_control_data(const struct device *dev)
+static int dwc3_ep0_end_control_data(const struct device *dev, uint8_t phy_ep_idx)
 {
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
-    const struct udc_dwc3_config *config = dev->config;
-    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
-    union dep_command_param param = {0};
-    union dep_command cmd = {
-        .cmd = {
-            .commandparam = DWC3_DEPCMD_PARAM(dwc3_data->ep_res_index[0]),
-            .cmdioc = 1, // trigger EPCmdCmplt irq
-            .cmdact = 1,
-            .cmdtyp = DWC3_DEPCMD_ENDTRANSFER,
-        },
-    };
 
-    dwc3_dep_command(dwc3_dev, 0, &cmd, &param);
-    dwc3_data->ep_res_index[0] = -1;
+    return dwc3_dep_end_transfer(dev, phy_ep_idx, dwc3_data->ep_res_index[phy_ep_idx], false);
 }
 
 static void dwc3_ep0_stall_and_restart(const struct device *dev)
@@ -1191,18 +1225,43 @@ static void dwc3_ep0_stall_and_restart(const struct device *dev)
     dwc3_ctrl_feed_dout(dev, 8, TRB_Control_Setup);
 }
 
+static void dwc3_ep0_reset_state(const struct device *dev)
+{
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    uint8_t active_ep;
+
+    if (dwc3_data->ep0_state == EP0_SETUP_PHASE) {
+        if (dwc3_data->ep_res_index[0] < 0) {
+            dwc3_ctrl_feed_dout(dev, 8, TRB_Control_Setup);
+        }
+        return;
+    }
+
+    active_ep = dwc3_data->ep0_expect_in ? 1 : 0;
+    if (dwc3_data->ep0_state == EP0_DATA_PHASE) {
+        dwc3_ep0_end_control_data(dev, active_ep);
+    } else {
+        dwc3_ep0_end_control_data(dev, active_ep ? 0 : 1);
+    }
+
+    dwc3_data->ep0_state = EP0_SETUP_PHASE;
+    dwc3_data->three_stage_setup = 0;
+    dwc3_data->ep0_expect_in = 0;
+    dwc3_ep0_stall_and_restart(dev);
+}
+
 static void dwc3_ep0_xfer_notready(const struct device *dev, const union evt_buf_u *evt)
 {
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
     const struct udc_dwc3_config *config = dev->config;
     uint8_t ep_num = evt->depevt.phy_ep_num;
 
-    switch (evt->depevt.evt_status) {
+    switch (DEPEVT_STATUS_CONTROL_PHASE(evt->depevt.evt_status)) {
     case DEPEVT_STATUS_CONTROL_DATA: {
         LOG_DBG("DEPEVT_STATUS_CONTROL_DATA, ep_num = %d", ep_num);
         if (dwc3_data->ep0_expect_in != ep_num) {
             LOG_DBG("dwc3_data->ep0_expect_in != ep_num!!\n");
-            dwc3_ep0_end_control_data(dev);
+            dwc3_ep0_end_control_data(dev, dwc3_data->ep0_expect_in);
             dwc3_ep0_stall_and_restart(dev);
         }
     } break;
@@ -1244,6 +1303,7 @@ static void dwc3_endpoint_event(const struct device *dev, const union evt_buf_u 
     /* Device Endpoint-Specific Events  */
     enum ep_evt evt_type = evt->depevt.ep_evt_type;
     uint8_t ep_num = evt->depevt.phy_ep_num;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
     struct udc_ep_config *ep_cfg = udc_get_ep_cfg(dev, PHY_EP_IDX_2_EP_ADDR(ep_num));
     const struct udc_dwc3_config *config = dev->config;
     struct net_buf *buf;
@@ -1262,6 +1322,7 @@ static void dwc3_endpoint_event(const struct device *dev, const union evt_buf_u 
             net_buf_add(buf, buf->size - config->out_trb[USB_EP_GET_IDX(ep_cfg->addr)].trb[0].bufsiz);
             sys_cache_data_invd_range(buf->data, buf->len);
         }
+        dwc3_data->ep_res_index[ep_num] = -1;
         udc_ep_set_busy(dev, ep_cfg->addr, false);
         udc_submit_ep_event(dev, buf, 0);
         break;
@@ -1283,13 +1344,24 @@ static void dwc3_endpoint_event(const struct device *dev, const union evt_buf_u 
 
 static void dwc3_dev_reset(const struct device *dev, const union evt_buf_u *evt)
 {
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
     const struct udc_dwc3_config *config = dev->config;
     struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+
+    dwc3_data->speed = UDC_BUS_UNKNOWN;
+    dwc3_data->xfer_res_initialized = false;
+    dwc3_ep0_reset_state(dev);
+
+    for (int i = 2; i < DWC_USB3_NUM_EPS; i++) {
+        if (dwc3_data->ep_res_index[i] >= 0) {
+            dwc3_dep_end_transfer(dev, i, dwc3_data->ep_res_index[i], true);
+        }
+        dwc3_data->ep_res_allocated[i] = false;
+    }
 
     dwc3_dev->DCTL &= ~DWC3_DCTL_TSTCTRL_MASK;
     /* Set DevAddr to 0 */
     MODIFY_REG(dwc3_dev->DCFG, DWC3_DCFG_DEVADDR_MASK, DWC3_DCFG_DEVADDR(0));
-    udc_submit_event(dev, UDC_EVT_RESET, 0);
 }
 
 static void dwc3_dev_disconnect(const struct device *dev, const union evt_buf_u *evt)
@@ -1317,9 +1389,11 @@ static void dwc3_dev_connect_done(const struct device *dev, const union evt_buf_
     case DWC3_DSTS_SUPERSPEED:
     case DWC3_DSTS_SUPERSPEED_PLUS:
         dwc3_data->speed = UDC_BUS_SPEED_SS;
+        LOG_DBG("DWC3_DSTS_SUPERSPEED.");
         break;
     default:
-        __ASSERT(0, "not support %d speed", dwc3_data->speed);
+        dwc3_data->speed = UDC_BUS_UNKNOWN;
+        LOG_WRN("unexpected DSTS speed: 0x%x", speed);
         break;
     }
 
@@ -1329,6 +1403,7 @@ static void dwc3_dev_connect_done(const struct device *dev, const union evt_buf_
     dwc3_dep_config(dwc3_dev, 1, &cmd_param);
 
     dwc3_dev->DEVTEN |= DWC3_DEVTEN_ULSTCNGEN;
+    udc_submit_event(dev, UDC_EVT_RESET, 0);
 }
 
 static void dwc3_dev_suspend_entry_event(const struct device *dev, const union evt_buf_u *evt)
@@ -1339,8 +1414,12 @@ static void dwc3_dev_suspend_entry_event(const struct device *dev, const union e
 
 static void dwc3_dev_wakeup_detected_event(const struct device *dev, const union evt_buf_u *evt)
 {
+    const struct udc_dwc3_config *config = dev->config;
+    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+
     /* This event is generated when the host initiates a resume condition on the USB bus */
     /* This event is not generated by the device initiating a remote wakeup to the host. */
+    dwc3_dev->DEVTEN |= DWC3_DEVTEN_ULSTCNGEN;
     udc_submit_event(dev, UDC_EVT_RESUME, 0);
 }
 
@@ -1348,11 +1427,17 @@ static void dwc3_dev_link_change_event(const struct device *dev, const union evt
 {
     const struct udc_dwc3_config *config = dev->config;
     struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    uint8_t link_state = evt->devt.evt_info & DWC3_LINK_STATE_MASK;
 
-    switch (evt->devt.evt_info) {
+    switch (link_state) {
     case DWC3_LINK_STATE_U3:
         dwc3_dev->DEVTEN &= ~DWC3_DEVTEN_ULSTCNGEN;
         udc_submit_event(dev, UDC_EVT_SUSPEND, 0);
+        break;
+    case DWC3_LINK_STATE_U0:
+    case DWC3_LINK_STATE_RECOV:
+    case DWC3_LINK_STATE_RESUME:
+        dwc3_dev->DEVTEN |= DWC3_DEVTEN_ULSTCNGEN;
         break;
     default:
         break;
@@ -1447,6 +1532,7 @@ static void udc_dwc3_isr_handler(const struct device *dev)
 static int dwc3_driver_preinit(const struct device *dev)
 {
     const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
     struct udc_data *data = dev->data;
     uint16_t mps = 512;
     int err;
@@ -1495,6 +1581,10 @@ static int dwc3_driver_preinit(const struct device *dev)
             return err;
         }
     }
+
+    dwc3_data->dev = dev;
+    k_msgq_init(&dwc3_data->msgq, (char *)dwc3_data->msgq_buf, sizeof(struct dwc3_msgq_type), DWC3_MSGQ_LENGTH);
+    config->make_thread(dev);
 
     return 0;
 }
@@ -1661,23 +1751,279 @@ static int dwc3_debug_signal_setup(const struct device *dev)
 }
 #endif // CONFIG_UDC_DWC3_DEBUG
 
+#define DWC3_SOFT_RESET_RETRY     1000
+#define DWC3_RUN_STOP_RETRY       500
+#define DWC3_SOFT_DISCONNECT_MS   20
+
+static int dwc3_core_soft_reset(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    uint32_t retry = DWC3_SOFT_RESET_RETRY;
+
+    MODIFY_REG(dwc3_dev->DCTL, DWC3_DCTL_RUN_STOP, DWC3_DCTL_CSFTRST);
+
+    while ((dwc3_dev->DCTL & DWC3_DCTL_CSFTRST) && --retry) {
+        k_busy_wait(1);
+    }
+
+    if (dwc3_dev->DCTL & DWC3_DCTL_CSFTRST) {
+        LOG_ERR("core soft reset did not complete");
+        return -ETIMEDOUT;
+    }
+
+    k_busy_wait(1);
+
+    return 0;
+}
+
+static void dwc3_event_buffer_setup(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    struct dwc3_global_reg *dwc3_gbl = (struct dwc3_global_reg *)(config->base + DWC3_GLOBALS_REGS_START);
+
+    dwc3_data->evt_buf_rd_idx = 0;
+    dwc3_data->evt_count = 0;
+
+    dwc3_gbl->GEVNT[0].ADRLO = (uint32_t)config->evt_buf;
+    dwc3_gbl->GEVNT[0].ADRHI = 0;
+    dwc3_gbl->GEVNT[0].SIZ = EVT_BUF_LENGTH_WORDS * sizeof(union evt_buf_u);
+    dwc3_gbl->GEVNT[0].COUNT = 0;
+}
+
+static void dwc3_ctrl_ep_flush(const struct device *dev)
+{
+    struct net_buf *buf;
+
+    buf = udc_buf_get_all(dev, USB_CONTROL_EP_OUT);
+    if (buf != NULL) {
+        net_buf_unref(buf);
+    }
+
+    buf = udc_buf_get_all(dev, USB_CONTROL_EP_IN);
+    if (buf != NULL) {
+        net_buf_unref(buf);
+    }
+
+    udc_ep_set_busy(dev, USB_CONTROL_EP_OUT, false);
+    udc_ep_set_busy(dev, USB_CONTROL_EP_IN, false);
+}
+
+static int dwc3_device_start(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    struct dwc3_global_reg *dwc3_gbl = (struct dwc3_global_reg *)(config->base + DWC3_GLOBALS_REGS_START);
+    union dep_command_param xfer_param = {
+        .xfercfg.NumXferRes = 1,
+    };
+    int ret;
+
+    dwc3_data->ep0_state = EP0_SETUP_PHASE;
+    dwc3_data->ep0_expect_in = 0;
+    dwc3_data->three_stage_setup = 0;
+    dwc3_data->speed = UDC_BUS_UNKNOWN;
+    dwc3_data->xfer_res_initialized = false;
+    k_sem_init(&dwc3_data->ep0_sync, 0, 1);
+    memset(dwc3_data->ep_res_allocated, 0, sizeof(dwc3_data->ep_res_allocated));
+    for (int i = 0; i < DWC_USB3_NUM_EPS; i++) {
+        dwc3_data->ep_res_index[i] = -1;
+    }
+
+    dwc3_gbl->GUSB2PHYCFG[0] = 0x40002407;
+    /* rewriting DCFG also puts DevAddr back to 0 */
+    dwc3_dev->DCFG = 0x480800;
+    dwc3_gbl->GUCTL = 0xa400010;
+    dwc3_gbl->GUCTL2 |= DWC3_GUCTL2_RST_ACTBITLATER;
+
+    dwc3_event_buffer_setup(dev);
+    dwc3_gbl->GCTL = 0x30C12204;
+
+    dwc3_dev->DEVTEN = DWC3_DEVTEN_DISCONNEVTEN | DWC3_DEVTEN_USBRSTEN | DWC3_DEVTEN_CONNECTDONEEN
+                    | DWC3_DEVTEN_WKUPEVTEN | DWC3_DEVTEN_HIBERNATIONREQEVTEN
+                    | DWC3_DEVTEN_ERRTICERREN | DWC3_DEVTEN_CMDCMPLTEN | DWC3_DEVTEN_EVNTOVERFLOWEN | DWC3_DEVTEN_ECCERREN;
+
+    dwc3_dep_start_config(dwc3_dev, 0);
+
+    for (uint8_t i = 0; i < 2; i++) {
+        ret = dwc3_dep_xfer_resource(dwc3_dev, i, &xfer_param);
+        if (ret < 0) {
+            LOG_ERR("Failed to allocate transfer resource for phy ep %u", i);
+            return ret;
+        }
+        dwc3_data->ep_res_allocated[i] = true;
+    }
+
+    return 0;
+}
+
+static void dwc3_device_stop(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+
+    config->irq_disable_func(dev);
+    dwc3_dev->DEVTEN = 0;
+    dwc3_dev->DALEPENA = 0;
+
+    k_msgq_purge(&dwc3_data->msgq);
+    dwc3_data->evt_count = 0;
+    dwc3_ctrl_ep_flush(dev);
+
+    dwc3_data->ep0_state = EP0_SETUP_PHASE;
+    dwc3_data->xfer_res_initialized = false;
+    for (int i = 0; i < DWC_USB3_NUM_EPS; i++) {
+        dwc3_data->ep_res_index[i] = -1;
+        dwc3_data->ep_res_allocated[i] = false;
+    }
+}
+
+static int dwc3_run_stop(const struct device *dev, bool is_on)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    struct dwc3_global_reg *dwc3_gbl = (struct dwc3_global_reg *)(config->base + DWC3_GLOBALS_REGS_START);
+    uint32_t retry = DWC3_RUN_STOP_RETRY;
+    uint32_t count;
+    bool halted;
+
+    if (is_on) {
+        MODIFY_REG(dwc3_dev->DCTL, 0, DWC3_DCTL_RUN_STOP);
+    } else {
+        MODIFY_REG(dwc3_dev->DCTL, DWC3_DCTL_RUN_STOP, 0);
+    }
+
+    do {
+        halted = dwc3_dev->DSTS & DWC3_DSTS_DEVCTRLHLT;
+        if (halted != is_on) {
+            return 0;
+        }
+
+        /* DSTS.DevCtrlHlt (databook 1.3.4) is not set while GEVNTCOUNT
+         * (1.2.56) still holds unacknowledged events.  The interrupt is
+         * already off during teardown, so drain them here: GEVNTCOUNT
+         * decrements by the written value, hence the read-back first.
+         */
+        if (!is_on) {
+            count = dwc3_gbl->GEVNT[0].COUNT & DWC3_GEVNTCOUNT_MASK;
+            if (count) {
+                dwc3_gbl->GEVNT[0].COUNT = count;
+            }
+        }
+
+        k_busy_wait(1);
+    } while (--retry);
+
+    LOG_ERR("controller failed to %s", is_on ? "start" : "halt");
+
+    return -ETIMEDOUT;
+}
+
+static int dwc3_soft_disconnect(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    int ret;
+
+    dwc3_data->connect = false;
+    config->irq_disable_func(dev);
+
+    if (dwc3_data->ep0_state == EP0_DATA_PHASE) {
+        uint8_t active_ep = dwc3_data->ep0_expect_in ? 1 : 0;
+
+        LOG_DBG("disable while EP0 data phase, end phy ep %u", active_ep);
+        dwc3_ep0_end_control_data(dev, active_ep);
+    } else if (dwc3_data->ep0_state == EP0_STATUS_PHASE) {
+        uint8_t active_ep = dwc3_data->ep0_expect_in ? 0 : 1;
+
+        LOG_DBG("disable while EP0 status phase, end phy ep %u", active_ep);
+        dwc3_ep0_end_control_data(dev, active_ep);
+    }
+
+    for (int i = 2; i < DWC_USB3_NUM_EPS; i++) {
+        if (dwc3_data->ep_res_index[i] >= 0) {
+            dwc3_dep_end_transfer(dev, i, dwc3_data->ep_res_index[i], true);
+        }
+    }
+
+    if (udc_ep_disable_internal(dev, USB_CONTROL_EP_OUT)) {
+        LOG_ERR("Failed to disable control endpoint");
+    }
+
+    if (udc_ep_disable_internal(dev, USB_CONTROL_EP_IN)) {
+        LOG_ERR("Failed to disable control endpoint");
+    }
+
+    ret = dwc3_run_stop(dev, false);
+    dwc3_device_stop(dev);
+
+    k_msleep(DWC3_SOFT_DISCONNECT_MS);
+
+    return ret;
+}
+
+static int dwc3_soft_connect(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    int ret;
+
+    ret = dwc3_core_soft_reset(dev);
+    if (ret) {
+        return ret;
+    }
+
+    ret = dwc3_device_start(dev);
+    if (ret) {
+        return ret;
+    }
+
+    if (udc_ep_enable_internal(dev, USB_CONTROL_EP_OUT,
+                               USB_EP_TYPE_CONTROL, 64, 0)) {
+        LOG_ERR("Failed to enable control endpoint");
+        ret = -EIO;
+        goto connect_error;
+    }
+
+    if (udc_ep_enable_internal(dev, USB_CONTROL_EP_IN,
+                               USB_EP_TYPE_CONTROL, 64, 0)) {
+        LOG_ERR("Failed to enable control endpoint");
+        ret = -EIO;
+        goto connect_error;
+    }
+
+    dwc3_data->connect = true;
+    config->irq_enable_func(dev);
+
+    /* allow the device to attach to the host. */
+    ret = dwc3_run_stop(dev, true);
+    if (ret) {
+        dwc3_data->connect = false;
+        goto connect_error;
+    }
+
+    return 0;
+
+connect_error:
+
+    dwc3_device_stop(dev);
+    udc_ep_disable_internal(dev, USB_CONTROL_EP_IN);
+    udc_ep_disable_internal(dev, USB_CONTROL_EP_OUT);
+
+    return ret;
+}
+
 static int udc_dwc3_init(const struct device *dev)
 {
     LOG_DBG("%s udc init", dev->name);
     const struct udc_dwc3_config *config = dev->config;
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
-    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
-    struct dwc3_global_reg *dwc3_gbl = (struct dwc3_global_reg *)(config->base + DWC3_GLOBALS_REGS_START);
-    union dep_command_param cmd_param = {
-        .xfercfg.NumXferRes = 1
-    };
 
-    k_msgq_init(&dwc3_data->msgq, (char *)dwc3_data->msgq_buf, sizeof(struct dwc3_msgq_type), DWC3_MSGQ_LENGTH);
-    k_sem_init(&dwc3_data->ep0_sync, 0, 1);
-
-    dwc3_data->dev = dev;
-    dwc3_data->ep0_state = EP0_SETUP_PHASE;
-    config->make_thread(dev);
+    dwc3_data->connect = false;
+    k_msgq_purge(&dwc3_data->msgq);
 
 #if defined(CONFIG_CLOCK_CONTROL)
     if (config->ccfg.cctl_dev) {
@@ -1707,54 +2053,7 @@ static int udc_dwc3_init(const struct device *dev)
         clock_control_on(clk_dev, (clock_control_subsys_t)&config->ccfg);
     }
 #endif
-
-    /* phy init */
     dwc3_phy_setup(dev);
-
-#if CONFIG_UDC_DWC3_DEBUG
-    dwc3_debug_signal_setup(dev);
-#endif
-
-    /* soft reset */
-    MODIFY_REG(dwc3_dev->DCTL, DWC3_DCTL_RUN_STOP, DWC3_DCTL_CSFTRST);
-    while (dwc3_dev->DCTL & DWC3_DCTL_CSFTRST);
-
-    dwc3_gbl->GUSB2PHYCFG[0] = 0x40002407;
-    dwc3_dev->DCFG = 0x480800; 
-    dwc3_gbl->GUCTL = 0xa400010;
-
-    dwc3_gbl->GEVNT[0].ADRLO = (uint32_t)config->evt_buf;
-    dwc3_gbl->GEVNT[0].ADRHI = 0;
-    dwc3_gbl->GEVNT[0].SIZ = EVT_BUF_LENGTH_WORDS * sizeof(union evt_buf_u);
-    dwc3_gbl->GEVNT[0].COUNT = 0;
-    dwc3_gbl->GCTL = 0x30C12204;
-
-    dwc3_dev->DEVTEN = DWC3_DEVTEN_DISCONNEVTEN | DWC3_DEVTEN_USBRSTEN | DWC3_DEVTEN_CONNECTDONEEN 
-                    | DWC3_DEVTEN_WKUPEVTEN | DWC3_DEVTEN_HIBERNATIONREQEVTEN
-                    | DWC3_DEVTEN_ERRTICERREN | DWC3_DEVTEN_CMDCMPLTEN | DWC3_DEVTEN_EVNTOVERFLOWEN | DWC3_DEVTEN_ECCERREN;
-
-    dwc3_dep_start_config(dwc3_dev, 0);
-    /* 
-       There must be only one transfer resource allocated per endpoint.
-       Start Transfer causes the use of the transfer resource.
-       End Transfer or an XferComplete event releases the transfer resource.
-    */
-    for (int i = 0; i < DWC_USB3_NUM_EPS; i++) {
-        dwc3_dep_xfer_resource(dwc3_dev, i, &cmd_param);
-        dwc3_data->ep_res_index[i] = -1;
-    }
-
-    if (udc_ep_enable_internal(dev, USB_CONTROL_EP_IN,
-                               USB_EP_TYPE_CONTROL, 64, 0)) {
-        LOG_ERR("Failed to enable control endpoint");
-        return -EIO;
-    }
-
-    if (udc_ep_enable_internal(dev, USB_CONTROL_EP_OUT,
-                               USB_EP_TYPE_CONTROL, 64, 0)) {
-        LOG_ERR("Failed to enable control endpoint");
-        return -EIO;
-    }
 
     return 0;
 }
@@ -1762,54 +2061,34 @@ static int udc_dwc3_init(const struct device *dev)
 static int udc_dwc3_enable(const struct device *dev)
 {
     LOG_DBG("%s udc enable", dev->name);
-    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
-    const struct udc_dwc3_config *config = dev->config;
-    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
-
-    dwc3_data->connect = true;
-    config->irq_enable_func(dev);
-    /* allow the device to attach to the host. */
-    MODIFY_REG(dwc3_dev->DCTL, 0, DWC3_DCTL_RUN_STOP);
-
-    return 0;
+    return dwc3_soft_connect(dev);
 }
 
 static int udc_dwc3_shutdown(const struct device *dev)
 {
     LOG_DBG("%s udc shutdown", dev->name);
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+
+    config->irq_disable_func(dev);
+    dwc3_data->connect = false;
+    k_msgq_purge(&dwc3_data->msgq);
+
+    *(volatile uint32_t *)USB2_CLK_CTRL = 0;
+
+#if defined(CONFIG_CLOCK_CONTROL)
+    if (config->ccfg.cctl_dev) {
+        clock_control_off(config->ccfg.cctl_dev, (clock_control_subsys_t)&config->ccfg);
+    }
+#endif
+
     return 0;
 }
 
 static int udc_dwc3_disable(const struct device *dev)
 {
     LOG_DBG("%s udc disable", dev->name);
-    const struct udc_dwc3_config *config = dev->config;
-    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
-    struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
-    struct dwc3_global_reg *dwc3_gbl = (struct dwc3_global_reg *)(config->base + DWC3_GLOBALS_REGS_START);
-    uint32_t count = 0;
-
-    /* wait ep0 setup state */
-    while (dwc3_data->ep0_state != EP0_SETUP_PHASE);
-    /* clear msg queue */
-    dwc3_data->connect = false;
-    /* disable irq */
-    config->irq_disable_func(dev);
-    /* clear event queue */
-    count = dwc3_gbl->GEVNT[0].COUNT;
-    count &= DWC3_GEVNTCOUNT_MASK;
-    if (count)
-    {
-        dwc3_gbl->GEVNT[0].COUNT = count;
-        dwc3_data->evt_buf_rd_idx = (dwc3_data->evt_buf_rd_idx + count) % EVT_BUF_LENGTH_WORDS;
-    }
-
-    dwc3_data->ep0_state = EP0_SETUP_PHASE;
-    /* soft disconnect host */
-    MODIFY_REG(dwc3_dev->DCTL, DWC3_DCTL_RUN_STOP, 0);
-    while (!(dwc3_dev->DSTS & DWC3_DSTS_DEVCTRLHLT));
-
-    return 0;
+    return dwc3_soft_disconnect(dev);
 }
 
 static int udc_dwc3_set_address(const struct device *dev, const uint8_t addr)
@@ -1872,12 +2151,28 @@ static int udc_dwc3_ep_activate(const struct device *dev, struct udc_ep_config *
     struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
     uint8_t ep_idx = USB_EP_GET_IDX(cfg->addr);
     uint8_t ep_dir = USB_EP_GET_DIR(cfg->addr);
-    union dep_command_param cmd_param;
+    uint8_t phy_ep_idx = EP_ADDR_2_PHY_EP_IDX(cfg->addr);
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    union dep_command_param cmd_param = {0};
+    int ret;
 
     LOG_DBG("%s udc ep activate,cfg->addr = %x", dev->name, cfg->addr);
     if (ep_idx) {
         uint8_t ep_in = ep_dir == USB_EP_DIR_IN;
-        uint8_t phy_ep_idx = EP_ADDR_2_PHY_EP_IDX(cfg->addr);
+
+        if (!dwc3_data->ep_res_allocated[phy_ep_idx]) {
+            union dep_command_param xfer_param = {
+                .xfercfg.NumXferRes = 1,
+            };
+
+            ret = dwc3_dep_xfer_resource(dwc3_dev, phy_ep_idx, &xfer_param);
+            if (ret < 0) {
+                LOG_ERR("Failed to allocate transfer resource for ep 0x%x", cfg->addr);
+                return ret;
+            }
+            dwc3_data->ep_res_allocated[phy_ep_idx] = true;
+        }
+
         cmd_param.cfg.FIFOBased = 0;
         cmd_param.cfg.StrmCap = 0;
         cmd_param.cfg.EBCMode = 0;
@@ -1889,7 +2184,7 @@ static int udc_dwc3_ep_activate(const struct device *dev, struct udc_ep_config *
         cmd_param.cfg.XferNRdyEn = 0;
         cmd_param.cfg.StreamEvtEn = 1;
         cmd_param.cfg.ConfigAction = Initialize_EP_State;
-        cmd_param.cfg.bInterval_m1 = cfg->interval;
+        cmd_param.cfg.bInterval_m1 = cfg->interval ? MIN(cfg->interval - 1, 13) : 0;
         cmd_param.cfg.MPS = cfg->mps; // USB 3.0 supports up to 1024 bytes
         cmd_param.cfg.FIFONum = ep_in ? ep_idx : 0;
         cmd_param.cfg.EpNum = ep_idx;
@@ -1936,19 +2231,12 @@ static int udc_dwc3_ep_deactivate(const struct device *dev, struct udc_ep_config
     struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
     uint8_t phy_ep_idx = EP_ADDR_2_PHY_EP_IDX(cfg->addr);
     union dep_command_param param = {0};
-    LOG_DBG("%s udc ep deactivate, ep : %x, phy_ep_idx : %d, ep_res_index = %d", dev->name, cfg->addr, phy_ep_idx, dwc3_data->ep_res_index[phy_ep_idx]);
+    LOG_DBG("%s udc ep deactivate, ep : %x, phy_ep_idx : %d, ep_res_index = %d\n", dev->name, cfg->addr, phy_ep_idx, dwc3_data->ep_res_index[phy_ep_idx]);
 
     if (dwc3_data->ep_res_index[phy_ep_idx] >= 0)
-    {    
-        union dep_command end_trans = {
-        .cmd = {
-            .commandparam = dwc3_data->ep_res_index[phy_ep_idx],
-            .cmdact = 1,
-            .hipri_forcerm = 1,
-            .cmdtyp = DWC3_DEPCMD_ENDTRANSFER,
-            },
-        };
-        dwc3_dep_command(dwc3_dev, phy_ep_idx, &end_trans, &param);
+    {
+        dwc3_dep_end_transfer(dev, phy_ep_idx,
+                              dwc3_data->ep_res_index[phy_ep_idx], true);
         dwc3_data->ep_res_index[phy_ep_idx] = -1;
     }
 
@@ -2006,6 +2294,7 @@ static int udc_dwc3_ep_clear_halt(const struct device *dev, struct udc_ep_config
     /* The application must not issue the Clear Stall command on a control endpoint. */
     const struct udc_dwc3_config *config = dev->config;
     struct dwc3_dev_reg *dwc3_dev = (struct dwc3_dev_reg *)(config->base + DWC3_DEVICE_REGS_START);
+    uint8_t phy_ep_idx = EP_ADDR_2_PHY_EP_IDX(cfg->addr);
 
     union dep_command_param param = {0};
     union dep_command cmd = {
@@ -2016,7 +2305,7 @@ static int udc_dwc3_ep_clear_halt(const struct device *dev, struct udc_ep_config
     };
 
     if (USB_EP_GET_IDX(cfg->addr)) {
-        dwc3_dep_command(dwc3_dev, EP_ADDR_2_PHY_EP_IDX(cfg->addr), &cmd, &param);
+        dwc3_dep_command(dwc3_dev, phy_ep_idx, &cmd, &param);
     }
 
     cfg->stat.halted = false;
@@ -2031,13 +2320,19 @@ static int udc_dwc3_ep_enqueue(const struct device *dev, struct udc_ep_config *c
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
     uint8_t ep_idx = USB_EP_GET_IDX(addr);
     struct udc_buf_info *bi = udc_get_buf_info(buf);
-    struct udc_ep_config *ep_cfg = udc_get_ep_cfg(dev, addr);
-    struct dwc3_trb *trb;
+	struct udc_ep_config *ep_cfg = udc_get_ep_cfg(dev, addr);
+	struct dwc3_trb *trb;
+	struct dwc3_trb *head;
+	struct net_buf *fail_buf;
+	int ret;
 
     LOG_DBG("ep: %x buf:%p, buf-len: %d, buf->size = %d, bi->data:%d bi->status %d", addr, buf, buf->len, buf->size, bi->data, bi->status);
 
     udc_buf_put(cfg, buf);
     if (ep_idx) {
+        head = USB_EP_DIR_IS_IN(addr) ? config->in_trb[ep_idx].trb : config->out_trb[ep_idx].trb;
+        udc_ep_set_busy(dev, addr, true);
+
         /*
             For OUT endpoints, the following rules apply:
             ■ The BUFSIZ field must be ≥ 1 byte.
@@ -2054,7 +2349,7 @@ static int udc_dwc3_ep_enqueue(const struct device *dev, struct udc_ep_config *c
             multiple of MaxPacketSize, it must set up a zero-length TRB following the last TRB in the transfer.
         */
         if (USB_EP_DIR_IS_IN(addr)) {
-            trb = config->in_trb[ep_idx].trb;
+            trb = head;
             if (!udc_ep_buf_has_zlp(buf)) {
                 if (buf->len)
                     dwc3_prepare_one_trb(trb, buf->data, DWC3_TRB_SIZE_LENGTH(buf->len), TRB_Normal, false);
@@ -2078,7 +2373,15 @@ static int udc_dwc3_ep_enqueue(const struct device *dev, struct udc_ep_config *c
                 dwc3_prepare_one_trb(++trb, config->bounce_addr, ep_cfg->mps - remain, TRB_Normal, false);
             }
         }
-        dwc3_dep_start_transfer(dev, EP_ADDR_2_PHY_EP_IDX(addr), trb, 0);
+        ret = dwc3_dep_start_transfer(dev, EP_ADDR_2_PHY_EP_IDX(addr), head, 0);
+        if (ret) {
+            udc_ep_set_busy(dev, addr, false);
+            fail_buf = udc_buf_get_all(dev, addr);
+            if (fail_buf) {
+                udc_submit_ep_event(dev, fail_buf, ret);
+            }
+            return ret;
+        }
     } else {
         if (USB_EP_DIR_IS_IN(addr)) {
             trb = config->in_trb[0].trb;
@@ -2087,7 +2390,10 @@ static int udc_dwc3_ep_enqueue(const struct device *dev, struct udc_ep_config *c
                 dwc3_prepare_one_trb(trb, buf->data, buf->len, TRB_Control_Data, false);
                 sys_cache_data_flush_range(buf->data, buf->len);
             } else if (bi->status) {
+                udc_unlock_internal(dev);
                 k_sem_take(&dwc3_data->ep0_sync, K_FOREVER);
+                udc_lock_internal(dev, K_FOREVER);
+
                 dwc3_prepare_one_trb(trb, NULL, 0, dwc3_data->three_stage_setup ? TRB_Control_Status_3 : TRB_Control_Status_2, false);
                 dwc3_ep0_in_state_update(dev, udc_buf_get(dev, USB_CONTROL_EP_IN));
             }
@@ -2101,7 +2407,16 @@ static int udc_dwc3_ep_enqueue(const struct device *dev, struct udc_ep_config *c
 static int udc_dwc3_ep_dequeue(const struct device *dev, struct udc_ep_config *const cfg)
 {
     LOG_DBG("%s udc ep dequeue, %x", dev->name, cfg->addr);
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    uint8_t phy_ep_idx = EP_ADDR_2_PHY_EP_IDX(cfg->addr);
     struct net_buf *buf;
+
+    if (USB_EP_GET_IDX(cfg->addr) &&
+        dwc3_data->ep_res_index[phy_ep_idx] >= 0) {
+        dwc3_dep_end_transfer(dev, phy_ep_idx,
+                              dwc3_data->ep_res_index[phy_ep_idx], true);
+    }
+
     buf = udc_buf_get_all(dev, cfg->addr);
     if (buf) {
         udc_submit_ep_event(dev, buf, -ECONNABORTED);
@@ -2136,9 +2451,18 @@ static void udc_dwc3_thread_handler(void *dev)
     struct udc_dwc3_data *usb_data = (struct udc_dwc3_data *)udc_get_private(dev);
     struct dwc3_msgq_type evt;
     while (1) {
-        k_msgq_get(&usb_data->msgq, &evt, K_FOREVER);
+        /* k_msgq_purge() wakes a blocked reader with -ENOMSG and leaves the
+         * output buffer untouched; using evt in that case would jump to a
+         * stale (possibly NULL) handler.
+         */
+        if (k_msgq_get(&usb_data->msgq, &evt, K_FOREVER) != 0) {
+            continue;
+        }
+
+        udc_lock_internal(dev, K_FOREVER);
         if (usb_data->connect)
             evt.handler(dev, evt.param);
+        udc_unlock_internal(dev);
     }
 }
 

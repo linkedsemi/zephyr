@@ -25,12 +25,12 @@ LOG_MODULE_REGISTER(spi_dw);
 
 #include <zephyr/sys/sys_io.h>
 #include <zephyr/sys/util.h>
-#include <zephyr/sys/crc.h>
 
 #include <zephyr/drivers/clock_control.h>
 #include <soc_clock.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #ifdef CONFIG_IOAPIC
 #include <zephyr/drivers/interrupt_controller/ioapic.h>
@@ -52,81 +52,69 @@ LOG_MODULE_REGISTER(spi_dw);
 #include <zephyr/drivers/pinctrl.h>
 #endif
 #include <zephyr/sys/__assert.h>
-
+#include "soc.h"
 BUILD_ASSERT(CONFIG_SPI_EXTENDED_MODES == 1,
              "DesignWare SPI driver requires CONFIG_SPI_EXTENDED_MODES to be enabled\n"
              "Please add CONFIG_SPI_EXTENDED_MODES=y to your prj.conf");
 #define SPI_DW_DMA_WAIT_TIMEOUT_MS 10000
 #define SCKDV_BIT 0xfe
-#define SPI_CALIB_LEN 64
 #define TIMING_CALIBRATION_INVALID UINT8_MAX
 #define RX_SAMPLE_DLY_MAX 4
+#define RX_SAMPLE_DLY_NUM (RX_SAMPLE_DLY_MAX + 1)
 #define DFS_4     4
 #define Both_Single_Mode 0
 #define Single_And_Specific_Mode 1
 #define Both_Specific_Mode 2
-static int find_max_consecutive_ones_region(sys_bitarray_t *bitarray, size_t *start_pos)
+
+static bool calib_jedec_id_valid(const uint8_t *id)
 {
-	int ret_val;
-	int current_val;
-	size_t current_length = 0;
-	size_t max_length = 0;
-	size_t current_start = 0;
-	size_t best_start = 0;
-
-	if (bitarray == NULL) {
-		return -1;
-	}
-
-	size_t num_bits = bitarray->num_bits;
-
-	for (size_t i = 0; i < num_bits; i++) {
-		ret_val = sys_bitarray_test_bit(bitarray, i, &current_val);
-		if (ret_val != 0) {
-		return ret_val;
-		}
-
-		if (current_val == 1) {
-		if (current_length == 0) {
-			current_start = i;
-		}
-		current_length++;
-		if (current_length > max_length) {
-			max_length = current_length;
-			best_start = current_start;
-		}
-		} else {
-		current_length = 0;
-		}
-	}
-
-	if (start_pos != NULL) {
-		*start_pos = best_start;
-	}
-
-	return max_length;
+	return !((id[0] == 0x00U && id[1] == 0x00U && id[2] == 0x00U) ||
+		 (id[0] == 0xffU && id[1] == 0xffU && id[2] == 0xffU));
 }
 
-/*
- * Check whether the data is not all 0 or 1 in order to
- * avoid calibriate umount spi-flash.
- */
-static bool spi_calibriation_enable(const uint8_t *buf, uint32_t sz)
+static enum jesd216_mode_type calib_jedec_mode(const struct spi_nor_op_info *op_info)
 {
-	const uint32_t *buf_32 = (const uint32_t *)buf;
-	uint32_t i;
-	uint32_t valid_count = 0;
-
-	for (i = 0; i < (sz >> 2); i++) {
-		if (buf_32[i] != 0 && buf_32[i] != 0xffffffff) {
-			valid_count++;
-		}
-		if (valid_count > (SPI_CALIB_LEN >> 3)) {
-			return true;
-		}
+	if (op_info != NULL && op_info->mode == JESD216_MODE_444) {
+		return JESD216_MODE_444;
 	}
 
-	return false;
+	return JESD216_MODE_111;
+}
+
+static int calib_read_jedec_id(const struct device *dev,
+			       const struct spi_config *config,
+			       enum jesd216_mode_type mode, uint8_t *id)
+{
+	const struct spi_driver_api *api = (const struct spi_driver_api *)dev->api;
+	struct spi_nor_op_info jedec_op = SPI_NOR_OP_INFO(
+		mode, SPI_NOR_CMD_RDID,
+		0, 0, 0, id, SPI_NOR_MAX_ID_LEN, SPI_NOR_DATA_DIRECT_IN);
+
+	return api->spi_nor_op->transceive(dev, config, &jedec_op);
+}
+
+
+static uint8_t calib_pick_best(size_t start, size_t len)
+{
+	const size_t n = RX_SAMPLE_DLY_NUM;
+
+	if (start == 0U) {
+		if (len == n) {
+			return 2U;
+		}
+		if (len >= 4U) {
+			return 0U;
+		}
+		return (uint8_t)(len >> 1);
+	}
+
+	if ((start + len) == n) {
+		size_t pick = start + 2U;
+
+		return (uint8_t)((pick < n) ? pick : (n - 1U));
+	}
+
+	return (uint8_t)(start + (len >> 1));
 }
 
 int spi_timing_calibration(const struct device *dev,
@@ -137,14 +125,11 @@ int spi_timing_calibration(const struct device *dev,
 	struct spi_dw_data *data = dev->data;
 	struct spi_context *ctx = &data->ctx;
 	uint32_t cs = ctx->config->slave;
-	const struct spi_driver_api *api = (const struct spi_driver_api *)dev->api;
-	IF_ENABLED(CONFIG_DCACHE, (__aligned(CONFIG_DCACHE_LINE_SIZE))) uint8_t check_buf[SPI_CALIB_LEN];
-	const uint32_t flash_size = op_info->data_len; /* from spi_nor_configure() */
-	uint32_t reg_val;
-	SYS_BITARRAY_DEFINE(delay_bitmap, RX_SAMPLE_DLY_MAX + 1);
+	enum jesd216_mode_type jedec_mode = calib_jedec_mode(op_info);
+	uint8_t ref_id[SPI_NOR_MAX_ID_LEN];
+	uint8_t read_id[SPI_NOR_MAX_ID_LEN];
+	uint8_t valid_bitmap = 0;
 	int ret = 0;
-
-	__ASSERT_NO_MSG(flash_size);
 
 	if (info->timing_calibration_disabled) {
 		goto no_calibration;
@@ -155,89 +140,91 @@ int spi_timing_calibration(const struct device *dev,
 		goto no_calibration;
 	}
 
-	reg_val = read_rx_sample_dly(dev);
-	if (reg_val != 0) {
+	if (info->timing_calibration_delay_arr[cs] != TIMING_CALIBRATION_INVALID) {
 		LOG_INF("Already executed calibration.");
 		goto no_calibration;
 	}
 
 	write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, info->timing_calibration_clock_frequency));
-	op_info->buf = check_buf;
-	op_info->data_len = SPI_CALIB_LEN;
-
-	if (info->timing_calibration_auto_detect_content_disable) {
-		op_info->addr = info->timing_calibration_start_off;
-		ret = api->spi_nor_op->transceive(dev, config, op_info);
-		if (ret) {
-			goto no_calibration;
-		}
-		if (!spi_calibriation_enable(check_buf, SPI_CALIB_LEN)) {
-			LOG_ERR("Flash data is monotonous, skip calibration.");
-			ret = -EINVAL;
-			goto no_calibration;
-		}
-	} else {
-		bool detect_success = false;
-		for (int off = 0; off < flash_size; off += SPI_CALIB_LEN) {
-			op_info->addr = off;
-			ret = api->spi_nor_op->transceive(dev, config, op_info);
-			if (ret) {
-				goto no_calibration;
-			}
-			if (spi_calibriation_enable(check_buf, SPI_CALIB_LEN)) {
-				LOG_DBG("Flash address: %#x data is valid, continue calibration.", off);
-				detect_success = true;
-				break;
-			}
-		}
-		if (!detect_success) {
-			LOG_ERR("All flash data is monotonous, skip calibration.");
-			ret = -EINVAL;
-			goto no_calibration;
-		}
-	}
-
 	write_rx_sample_dly(dev, 0);
-	int low_speed_check_sum = crc32_ieee(check_buf, SPI_CALIB_LEN);
+
+	ret = calib_read_jedec_id(dev, config, jedec_mode, ref_id);
+	if (ret != 0) {
+		LOG_ERR("reference JEDEC ID read failed at %u Hz",
+			info->timing_calibration_clock_frequency);
+		goto no_calibration;
+	}
+	if (!calib_jedec_id_valid(ref_id)) {
+		LOG_ERR("reference JEDEC ID is invalid %02x %02x %02x",
+			ref_id[0], ref_id[1], ref_id[2]);
+		ret = -ENODEV;
+		goto no_calibration;
+	}
+	LOG_INF("reference JEDEC ID %02x %02x %02x @ %u Hz (%s)",
+		ref_id[0], ref_id[1], ref_id[2],
+		info->timing_calibration_clock_frequency,
+		(jedec_mode == JESD216_MODE_444) ? "QPI 4-4-4 calibration" : "SPI 1-1-1 calibration");
 
 	write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, config->frequency));
 	for (uint8_t delay = 0; delay <= RX_SAMPLE_DLY_MAX; delay++) {
 		write_rx_sample_dly(dev, delay);
-		ret = api->spi_nor_op->transceive(dev, config, op_info);
-		if (ret) {
-			goto no_calibration;
+		ret = calib_read_jedec_id(dev, config, jedec_mode, read_id);
+		if (ret != 0) {
+			continue;
 		}
-		int high_speed_check_sum = crc32_ieee(check_buf, SPI_CALIB_LEN);
-		if (low_speed_check_sum == high_speed_check_sum) {
-			sys_bitarray_set_bit(&delay_bitmap, delay);
+		if (memcmp(read_id, ref_id, SPI_NOR_MAX_ID_LEN) == 0) {
+			valid_bitmap |= BIT(delay);
 		}
 	}
 
-	size_t max_consecutive_start = 0;
-	int max_length = find_max_consecutive_ones_region(&delay_bitmap, &max_consecutive_start);
-	if ((RX_SAMPLE_DLY_MAX + 1) == max_length) {
-		LOG_INF("useless calibration, all delay is ok");
-		write_rx_sample_dly(dev, 0);
-		info->timing_calibration_delay_arr[cs] = 0;
+	{
+		size_t best_start = 0;
+		size_t best_len = 0;
+
+		for (size_t i = 0; i < RX_SAMPLE_DLY_NUM; i++) {
+			if ((valid_bitmap & BIT(i)) == 0) {
+				continue;
+			}
+			size_t j = i;
+
+			while (j < RX_SAMPLE_DLY_NUM && (valid_bitmap & BIT(j))) {
+				j++;
+			}
+			size_t len = j - i;
+
+			if (len > best_len) {
+				best_len = len;
+				best_start = i;
+			}
+			i = j;
+		}
+
+		if (best_len == 0U) {
+			LOG_ERR("%s: calibration fail (valid_bitmap=0x%02x)",
+				__func__, valid_bitmap);
+			write_rx_sample_dly(dev, 0);
+			info->timing_calibration_delay_arr[cs] = TIMING_CALIBRATION_INVALID;
+			ret = -EIO;
+			goto no_calibration;
+		}
+
+		uint8_t pick = calib_pick_best(best_start, best_len);
+
+		write_rx_sample_dly(dev, pick);
+		info->timing_calibration_delay_arr[cs] = pick;
 		ret = 0;
-	} else if ((0 < max_length) && ((RX_SAMPLE_DLY_MAX + 1) > max_length)) {
-		LOG_DBG("len: %d start bit: %zu", max_length, max_consecutive_start);
-		LOG_INF("%s: calibration delay: %#x", __func__, max_consecutive_start + (max_length >> 1));
-		LOG_INF("%s: calibration success", __func__);
-		write_rx_sample_dly(dev, max_consecutive_start + (max_length >> 1));
-		info->timing_calibration_delay_arr[cs] = max_consecutive_start + (max_length >> 1);
-		ret = 0;
-	} else {
-		LOG_ERR("err: %d", max_length);
-		LOG_ERR("%s: calibration fail", __func__);
-		write_rx_sample_dly(dev, 0);
-		info->timing_calibration_delay_arr[cs] = TIMING_CALIBRATION_INVALID;
-		ret = -EIO;
+		LOG_INF("%s: calibration success delay=%u window=[%zu,%zu) bitmap=0x%02x @ %u Hz",
+			__func__, pick, best_start, best_start + best_len,
+			valid_bitmap, config->frequency);
 	}
+
+	return 0;
 
 no_calibration:
 	if (ret) {
-		write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, info->timing_calibration_clock_frequency));
+		write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency,
+						    info->timing_calibration_clock_frequency));
+		write_rx_sample_dly(dev, 0);
 	}
 
 	return ret;
@@ -388,9 +375,12 @@ static void spi_dw_dma_rx_callback(const struct device *dev_dma,
 	const struct device *dev = (const struct device *)user;
 	struct spi_dw_data *spi = dev->data;
 
-	if (status == DMA_STATUS_COMPLETE ||
-		status < 0) {
+	if (status == DMA_STATUS_COMPLETE || status < 0) {
+		spi->dma_status = status;
 		k_sem_give(&spi->dma_rx_sem);
+		if (status < 0) {
+			LOG_ERR("dma rx callback failed: %d", status);
+		}
 	}
 }
 
@@ -966,10 +956,12 @@ static int transceive_read(const struct device *dev,
 		goto end_xfer;
 	}
 
-	sys_cache_data_flush_and_invd_range((void *)aligned_start, aligned_size);
+	sys_cache_data_invd_range((void *)aligned_start, aligned_size);
 
 	struct dma_config dma_cfg_rx;
 	/* Config DMA Config */
+	uint32_t burst_sz = (spi->dfs == 4) ? 8 : 1;
+	uint32_t dmardl = (spi->dfs == 4) ? 7 : 0;
 	memset(&dma_cfg_rx, 0, sizeof(dma_cfg_rx));
 	dma_cfg_rx.dma_slot          = info->dma_handshake_rx;
 	dma_cfg_rx.channel_direction = PERIPHERAL_TO_MEMORY;
@@ -977,8 +969,8 @@ static int transceive_read(const struct device *dev,
 	dma_cfg_rx.channel_priority = 0;
 	dma_cfg_rx.source_data_size  = spi->dfs;
 	dma_cfg_rx.dest_data_size    = spi->dfs;
-	dma_cfg_rx.source_burst_length = 1;
-	dma_cfg_rx.dest_burst_length  = 1;
+	dma_cfg_rx.source_burst_length = burst_sz;
+	dma_cfg_rx.dest_burst_length  = burst_sz;
 	dma_cfg_rx.block_count       = blk_cnt;
 	dma_cfg_rx.head_block        = &blk[0];
 	dma_cfg_rx.user_data         = (void *)dev;
@@ -1001,7 +993,7 @@ static int transceive_read(const struct device *dev,
 	}
 
 	/* Open SPI DMA */
-	write_dmardlr(dev, 0);
+	write_dmardlr(dev, dmardl);
 	write_dmacr(dev, DW_SPI_RDMAE_BIT);  // Enable RX DMA
 
 	if (!spi_dw_is_slave(spi)) {
@@ -1021,6 +1013,9 @@ static int transceive_read(const struct device *dev,
 		ret = -ETIMEDOUT;
 	} else {
 		ret = 0;
+	}
+	if ((spi->dma_status < 0) && (ret == 0)) {
+		ret = spi->dma_status;
 	}
 
 	write_dmacr(dev, 0);
@@ -1057,7 +1052,11 @@ static void spi_dw_dma_tx_callback(const struct device *dev_dma,
 	struct spi_dw_data *spi = dev->data;
 
 	if (status == DMA_STATUS_COMPLETE || status < 0) {
-	k_sem_give(&spi->dma_tx_sem);
+		spi->dma_status = status;
+		k_sem_give(&spi->dma_tx_sem);
+		if (status < 0) {
+			LOG_ERR("dma tx callback failed: %d", status);
+		}
 	}
 }
 static int build_tx_lli_chain(struct spi_dw_data *spi,
@@ -1264,7 +1263,7 @@ static int transceive_write(const struct device *dev,
 			     ((spi->dfs==4) ? DW_SPI_DR_REVERSED : DW_SPI_REG_DR));
 	uintptr_t src_addr = (uintptr_t)tx_bufs->buffers[0].buf;
 	size_t len_bytes= tx_bufs->buffers[0].len;
-	sys_cache_data_flush_and_invd_range((void *)aligned_start, aligned_size);
+	sys_cache_data_flush_range((void *)aligned_start, aligned_size);
 
 	ret = build_tx_lli_chain(spi, blk, &blk_cnt, src_addr, dr_addr, len_bytes);
 	if (ret) {
@@ -1327,6 +1326,9 @@ static int transceive_write(const struct device *dev,
 	} else {
 		ret = 0;
 	}
+	if ((spi->dma_status < 0) && (ret == 0)) {
+		ret = spi->dma_status;
+	}
 
 	write_dmacr(dev, 0);
 	write_imr(dev, DW_SPI_IMR_MASK);
@@ -1342,8 +1344,6 @@ end_xfer:
 			write_ser(dev, 0);
 		}
 	}
-	/* clear cache，Prevent DMA from not reading the latest data */
-	sys_cache_data_flush_range((void *)(uintptr_t)aligned_start, aligned_size);
 	spi_context_complete(&spi->ctx, dev, 0);
 
 out:
@@ -1405,6 +1405,7 @@ void spi_dw_isr(const struct device *dev)
 		read_txflr(dev), read_rxflr(dev));
 
 	if (int_status & DW_SPI_ISR_ERRORS_MASK) {
+		DEV_ERR(dev, "Hardware Error Detected! ISR=0x%x. (Possible DMA Overflow/Underflow)", int_status);
 		error = -EIO;
 		goto out;
 	}
@@ -1445,6 +1446,49 @@ static void spi_dw_spi_ctrlr0_config(const struct device *dev,
 	write_spi_ctrlr0(dev, spi_ctrlr0);
 }
 
+static int spi_dw_transceive_chunked(const struct device *dev,
+				   const struct spi_config *config,
+				   struct spi_nor_op_info *op_info,
+				   const struct spi_buf_set *rx_bufs,
+				   uint32_t opcode,
+				   uint32_t flash_addr)
+{
+	const struct spi_dw_config *info = dev->config;
+	uint32_t dfs_bytes  = SPI_WS_TO_DFS(SPI_WORD_SIZE_GET(config->operation));
+	/* The LLI limit only applies to the maximum Block Words when DFS = 32 is enabled. */
+	size_t lli_limit_bytes = (size_t)SPI_DMA_LLI_BLOCK_WORDS * dfs_bytes;
+
+	size_t total_len = rx_bufs->buffers[0].len;
+
+	/*Only channels 0 and 1 have lli*/
+	if ((dfs_bytes == 4) && (info->dma_channel_rx >= 2) && (total_len > lli_limit_bytes)) {
+		uint32_t rem = total_len;
+		uint32_t cur_flash_addr = flash_addr;
+		uint8_t *cur_buf_ptr = (uint8_t *)rx_bufs->buffers[0].buf;
+
+		while (rem > 0) {
+			uint32_t chunk = MIN(rem, lli_limit_bytes);
+			struct spi_buf tmp_b = { .buf = cur_buf_ptr, .len = chunk };
+			struct spi_buf_set tmp_s = { .buffers = &tmp_b, .count = 1 };
+
+			/* Modify data_len to ensure NDF */
+			struct spi_nor_op_info tmp_op = *op_info;
+			tmp_op.data_len = chunk;
+
+			int ret = transceive_read(dev, config, &tmp_op, NULL, &tmp_s,
+						false, NULL, NULL, opcode, cur_flash_addr);
+			if (ret) return ret;
+
+			rem -= chunk;
+			cur_flash_addr += chunk;
+			cur_buf_ptr += chunk;
+		}
+		return 0;
+	}
+
+	return transceive_read(dev, config, op_info, NULL, rx_bufs,
+				false, NULL, NULL, opcode, flash_addr);
+}
 static int spi_dw_read_multi_addr_align(const struct device *dev,
 			   const struct spi_config *config,
 			   const struct spi_dw_config *info,
@@ -1466,17 +1510,22 @@ static int spi_dw_read_multi_addr_align(const struct device *dev,
 	const struct spi_config *config_copy_const = &config_copy;
 
 	if ((op_info->data_len > info->fifo_depth) && (op_info->data_len % DFS_4 != 0)) {
-		transceive_read(dev, config_copy_const, op_info,NULL, set_front,
-				false, NULL, NULL, op_info->opcode, dr_addr);
+
+		// transceive_read(dev, config_copy_const, op_info,NULL, set_front,
+		// 		false, NULL, NULL, op_info->opcode, dr_addr);
+		int ret = spi_dw_transceive_chunked(dev, config_copy_const, op_info, set_front,op_info->opcode, dr_addr);
+		if (ret) return ret;
 		struct spi_config config_copy_after = *config_copy_const;
 		config_copy_after.operation &= ~SPI_WORD_SIZE_MASK;
 		config_copy_after.operation |= (8U << SPI_WORD_SIZE_SHIFT);
 		const struct spi_config *config_copy_const_after = &config_copy_after;
 		return transceive_read(dev, config_copy_const_after,op_info, NULL, set_behind,
 				false, NULL, NULL, op_info->opcode, dr_addr_after);
-	}else {
-		return transceive_read(dev, config_copy_const, op_info, NULL, set_main,
-				false, NULL, NULL, op_info->opcode, dr_addr);
+	}else{
+		return spi_dw_transceive_chunked(dev, config_copy_const, op_info, set_main,
+					op_info->opcode, dr_addr);
+		// return transceive_read(dev, config_copy_const, op_info, NULL, set_main,
+		// 		false, NULL, NULL, op_info->opcode, dr_addr);
 	}
 
 }
@@ -1524,7 +1573,8 @@ static int spi_dw_read_split_4align(const struct device *dev,
 	if (mid > 0) {
 		struct spi_buf b = { .buf = dst, .len = mid };
 		struct spi_buf_set r = { .buffers = &b, .count = 1 };
-		ret = transceive_read(dev, &config_dfs4, op_info, NULL, &r, false, NULL, NULL, opcode, flash_addr);
+		ret = spi_dw_transceive_chunked(dev, &config_dfs4, op_info, &r, opcode, flash_addr);
+		// ret = transceive_read(dev, &config_dfs4, op_info, NULL, &r, false, NULL, NULL, opcode, flash_addr);
 
 		if (ret) return ret;
 
@@ -1931,15 +1981,13 @@ static int spi_dw_nor_read_init(const struct device *dev,
 						const struct spi_config *config,
 						struct spi_nor_op_info *op_info)
 {
-	int ret = 0;
-
 	LOG_DBG("mode %08x, cmd: %x, dummy: %d, frequency: %d",
 		op_info->mode, op_info->opcode, op_info->dummy_cycle,
 		config->frequency);
 
-	ret = spi_timing_calibration(dev, config, op_info);
+	spi_timing_calibration(dev, config, op_info);
 
-	return ret;
+	return 0;
 }
 
 static int spi_dw_nor_write_init(const struct device *dev,
@@ -2143,10 +2191,8 @@ COND_CODE_1(IS_EQ(DT_NUM_IRQS(DT_DRV_INST(inst)), 1),              \
 		.fifo_depth = DT_INST_PROP(inst, fifo_depth),                               \
 		.max_xfer_size = DT_INST_PROP(inst, max_xfer_size),                         \
 		.timing_calibration_delay_arr = timing_calibration_delay_arr_##inst,                                \
-		.timing_calibration_clock_frequency = DT_INST_PROP_OR(inst, timing_calibration_clock_frequency, 0), \
+		.timing_calibration_clock_frequency = DT_INST_PROP_OR(inst, timing_calibration_clock_frequency, 10000000), \
 		.timing_calibration_disabled = DT_INST_PROP_OR(inst, timing_calibration_disabled, false),           \
-		.timing_calibration_auto_detect_content_disable = DT_INST_PROP_OR(inst, timing_calibration_auto_detect_content_disable, false), \
-		.timing_calibration_start_off = DT_INST_PROP_OR(inst, timing_calibration_start_offset, 0),          \
 		IF_ENABLED(CONFIG_PINCTRL, (.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(inst),)) \
 		COND_CODE_1(DT_INST_PROP(inst, aux_reg),                                    \
 			(.read_func = aux_reg_read,                                         \

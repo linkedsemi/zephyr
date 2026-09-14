@@ -14,7 +14,6 @@
 #include <zephyr/drivers/flash/soc_flash_ls.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
-#include "platform.h"
 #include <soc.h>
 #if defined(CONFIG_FLASH_OP_DELEGATION_SERVER)
 #include <zephyr/drivers/mbox.h>
@@ -31,8 +30,7 @@ struct flash_partition_attr {
 
 struct flash_ls_config {
 	#if defined(CONFIG_FLASH_OP_DELEGATION_SERVER)
-	const struct mbox_dt_spec mbox_tx;
-	const struct mbox_dt_spec mbox_rx;
+	const struct mbox_dt_spec mbox;
 	struct flash_ls_shared_data *shared;
 	#endif
 	struct flash_parameters params;
@@ -86,7 +84,7 @@ static void flash_delegation_server_operation_sync(const struct device *dev)
 		return;
 	}
 
-	mbox_send_dt(&cfg->mbox_tx,&msg);
+	mbox_send_dt(&cfg->mbox,&msg);
 	if(busy_poll(server_polling,(void *)cfg,CONFIG_FLASH_DELEGATION_SYNC_TIMEOUT*1000)!=0)
 	{
 		priv->client_xip_active = false;
@@ -411,7 +409,7 @@ static void delegation_server_work_handler(struct k_work *work)
 		.data = &param,
 		.size = sizeof(param),
 	};
-	mbox_send_dt(&cfg->mbox_tx,&msg);
+	mbox_send_dt(&cfg->mbox,&msg);
 }
 
 static bool poll_suspend_request_false(void *param)
@@ -455,6 +453,7 @@ static void delegation_server_mbox_callback(const struct device *dev,
 #define DELEGATE_SERVER_OP_START(dev)\
 	do{\
 		const struct flash_ls_config *cfg = dev->config;\
+		k_sched_lock();\
 		cfg->shared->busy = true;\
 		flash_delegation_server_operation_sync(dev);\
 	}while(0);
@@ -463,12 +462,20 @@ static void delegation_server_mbox_callback(const struct device *dev,
 	do{\
 		const struct flash_ls_config *cfg = dev->config;\
 		cfg->shared->busy = false;\
+		k_sched_unlock();\
 	}while(0);
 
 #else
-#define DELEGATE_SERVER_OP_START(dev)
-#define DELEGATE_SERVER_OP_END(dev)
+#define DELEGATE_SERVER_OP_START(dev)	k_sched_lock()
+#define DELEGATE_SERVER_OP_END(dev)		k_sched_unlock()
 #endif
+
+static void Flash_Handler()
+{
+    struct arch_esf *args = *(struct arch_esf **)(_current_cpu->irq_stack - 16);
+    uint32_t (*func)(uint32_t,uint32_t,uint32_t,uint32_t) = (void *)args->a4;
+    args->a0 = func(args->a0, args->a1, args->a2, args->a3);
+}
 
 static int flash_ls_init(const struct device *dev)
 {
@@ -480,26 +487,25 @@ static int flash_ls_init(const struct device *dev)
 	priv->env.continuous_mode_on = cfg->continuous_mode_enable;
 	priv->env.addr4b = cfg->addr4b;
 	priv->env.writing = false;
-	if(!hal_flashx_inited(&priv->env))
-	{
-		priv->env.continuous_mode_on = false;
-		hal_flashx_init(&priv->env);
-		hal_flashx_continuous_mode_start(&priv->env);
-	}
+#if defined(CONFIG_XIP)
+	priv->env.xip = true;
+#else
+	priv->env.xip = false;
+#endif
+	priv->env.suspended = false;
+	IRQ_CONNECT(FLASH_SWINT_NUM, CONFIG_FLASH_SWINT_PRIORITY, Flash_Handler, NULL, IRQ_TYPE_EDGE_RISING);
+	irq_enable(FLASH_SWINT_NUM); // Configure the flash irq function before  initializing mbox, mbox will trigger flash irq in work handler
 	k_sem_init(&priv->sem, 1, 1);
 	#ifdef CONFIG_FLASH_OP_DELEGATION_SERVER
-	k_work_init(&priv->worker,delegation_server_work_handler);
-	mbox_set_enabled_dt(&cfg->mbox_tx,true);
-	mbox_register_callback_dt(&cfg->mbox_rx,delegation_server_mbox_callback,NULL);
-	mbox_set_enabled_dt(&cfg->mbox_rx,true);
 	cfg->shared->reg = cfg->reg;
 	cfg->shared->busy = false;
 	cfg->shared->suspend_request = false;
 	cfg->shared->hold_ack = false;
-	priv->dev = dev;
+	priv->dev = dev; // make sure the config is initialized before the work handler is submitted
+	k_work_init(&priv->worker,delegation_server_work_handler);
+	mbox_register_callback_dt(&cfg->mbox,delegation_server_mbox_callback,NULL);
+	mbox_set_enabled_dt(&cfg->mbox,true);
 	#endif
-	IRQ_CONNECT(FLASH_SWINT_NUM, CONFIG_FLASH_SWINT_PRIORITY, SWINT_Handler_ASM, NULL, IRQ_TYPE_EDGE_RISING);
-	irq_enable(FLASH_SWINT_NUM);
 	return 0;
 }
 
@@ -560,6 +566,10 @@ static int flash_ls_write(const struct device *dev, off_t offset,
 		return 0;
 	}
 
+	if (data == NULL) {
+		return -EINVAL;
+	}
+
 	if (k_sem_take(&priv->sem, K_FOREVER)) {
 		return -EACCES;
 	}
@@ -600,7 +610,7 @@ static int flash_ls_read(const struct device *dev, off_t offset,
 	DELEGATE_SERVER_OP_START(dev);
 	hal_flashx_multi_io_read(&priv->env,offset, (uint8_t *)data, size);
 	DELEGATE_SERVER_OP_END(dev);
-
+	
 	k_sem_give(&priv->sem);
 
 	return 0;
@@ -699,7 +709,7 @@ static int flash_ls_sfdp_read(const struct device *dev, off_t offset,
 
 #endif /* CONFIG_FLASH_JESD216_API */
 #if defined(CONFIG_FLASH_EX_OP_ENABLED)
-__ramfunc static int flash_ls_ex_op(const struct device *dev, uint16_t code,
+__ramfunc int flash_ls_ex_op(const struct device *dev, uint16_t code,
 				const uintptr_t in, void *out)
 {
 	struct flash_ls_data *priv = dev->data;
@@ -767,8 +777,10 @@ static struct flash_driver_api flash_ls_api = {
 		IF_ENABLED(DT_NODE_HAS_COMPAT(node_id, soc_nv_flash), (DT_REG_SIZE(node_id)))
 
 #define LS_FLASH_INIT(idx) \
-	struct flash_partition_attr attr_partition_##idx[] =\
-		{DT_FOREACH_CHILD(DT_INST(idx, fixed_partitions), LS_PARTITION_CHILD)};\
+	COND_CODE_1(DT_NODE_EXISTS(DT_INST(idx, fixed_partitions)), \
+		(struct flash_partition_attr attr_partition_##idx[] =\
+			{DT_FOREACH_CHILD(DT_INST(idx, fixed_partitions), LS_PARTITION_CHILD)};), \
+		()) \
 	IF_ENABLED(CONFIG_FLASH_OP_DELEGATION_SERVER, (__attribute__((section("SHMEM")))\
 	static struct flash_ls_shared_data flash_ls_shared_data_##idx;)) \
 	static const struct flash_ls_config flash_ls_cfg_##idx = {\
@@ -777,12 +789,13 @@ static struct flash_driver_api flash_ls_api = {
 		.continuous_mode_enable = DT_INST_PROP(idx,continuous_mode),\
 		.addr4b = (DT_INST_FOREACH_CHILD_STATUS_OKAY(idx, LS_FLASH_CONTROLLER_CHILD_FLASH_SIZE) > (16 << 20)),\
 		IF_ENABLED(CONFIG_FLASH_OP_DELEGATION_SERVER,(\
-		.mbox_tx = MBOX_DT_SPEC_GET(DT_INST_PHANDLE(idx, mbox), tx),\
-		.mbox_rx = MBOX_DT_SPEC_GET(DT_INST_PHANDLE(idx, mbox), rx),\
+		.mbox = MBOX_DT_SPEC_GET(DT_INST_PHANDLE(idx, mbox),mbox),\
 		))\
 		DT_INST_FOREACH_CHILD(idx,LS_FLASH_CONTROLLER_CHILD)\
-		.attr = attr_partition_##idx,\
-		.attr_num = DT_CHILD_NUM(DT_INST(idx, fixed_partitions)),\
+		COND_CODE_1(DT_NODE_EXISTS(DT_INST(idx, fixed_partitions)), \
+			(.attr = attr_partition_##idx,\
+			.attr_num = DT_CHILD_NUM(DT_INST(idx, fixed_partitions)),), \
+			()) \
 		IF_ENABLED(CONFIG_FLASH_OP_DELEGATION_SERVER, (.shared = &flash_ls_shared_data_##idx,))\
 	};\
 	static struct flash_ls_data flash_ls_data_##idx;\

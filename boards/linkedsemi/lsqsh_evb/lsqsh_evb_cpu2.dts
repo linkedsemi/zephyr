@@ -21,37 +21,62 @@
 };
 
 &soc {
+    otp_config_adc_trim_memory: memory@100bdff0 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100bdff0 0x10>;
+        zephyr,memory-region = "OTP_CONFIG_ADC_TRIM";
+    };
+
     driver_share_memory: memory@100be000 {
         compatible = "zephyr,memory-region", "mmio-sram";
-        reg = <0x100be000 0x1000>;
+        reg = <0x100be000 0xffc>;
         zephyr,memory-region = "SHMEM";
     };
 
-    mbox: mbox@100bf000 {
-        compatible = "linkedsemi,mbox";
-        reg = <0x100bf000 DT_SIZE_K(4)>;
-        fifo-deepth = <2>;
-        fifo-width = <256>;
-        #mbox-cells = <1>;
+    driver_reset_reason: memory@100beffc {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100beffc 0x4>;
+        zephyr,memory-region = "RESET_REASON";
+    };
 
+    mbox_memory: memory@100bf000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100bf000 DT_SIZE_K(4)>;
+        zephyr,memory-region = "MBOX";
+    };
+
+    mbox: mbox {
+        compatible = "linkedsemi,mbox";
         interrupts = <SYSC_APP_CPU_IRQN 3>;
+        intr_clr = <0x40062020>;
+        intr_mask = <0x40062024>;
+        peer_intr_set = <0x40022028>;
+        /* TX fifo first in the shared MBOX region; the peer image
+         * (lsqsh_evb_cpu1) sets tx_fifo_first = <0> to overlap TX/RX
+         * fifos.
+         */
+        tx_fifo_first = <1>;
+        #mbox-cells = <5>;
 
         mbox_consumer_qspi1: mbox-consumer_qspi1 {
             compatible = "vnd,mbox-consumer";
-            mboxes = <&mbox 0>, <&mbox 1>;
-            mbox-names = "tx", "rx";
+            mboxes = <&mbox 0 24 1 24 1>;
+            mbox-names = "mbox";
         };
-
         mbox_consumer_otbn_crypto: mbox-consumer_otbn_crypto {
             compatible = "vnd,mbox-consumer";
-            mboxes = <&mbox 2>, <&mbox 3>;
-            mbox-names = "tx", "rx";
+            mboxes = <&mbox 1 32 1 32 1>;
+            mbox-names = "mbox";
         };
-
-       mbox_consumer_espi1: mbox-consumer_espi1 {
+        mbox_consumer_espi1: mbox-consumer_espi1 {
             compatible = "vnd,mbox-consumer";
-            mboxes = <&mbox 4>, <&mbox 5>;
-            mbox-names = "tx", "rx";
+            mboxes = <&mbox 2 8 1 8 1>;
+            mbox-names = "mbox";
+        };
+        mbox_consumer_vuart1: mbox-consumer_vuart1 {
+            compatible = "vnd,mbox-consumer";
+            mboxes = <&mbox 3 8 1 8 1>;
+            mbox-names = "mbox";
         };
     };
 
@@ -180,9 +205,6 @@
 
 &mdio1 {
     status = "okay";
-    reset-gpios = <&gpiog 1 GPIO_ACTIVE_HIGH>;
-    reset-hold-ms = <10>;
-    circuits-set-ms = <30>;
     eth1_phy: ethernet-phy@0 {
         compatible = "realtek,rtl8211f";
         reg = <0>;

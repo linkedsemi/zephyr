@@ -118,8 +118,10 @@ zephyr_interface_library_named(mbedTLS)
       zephyr_entropy.c
     )
 
-    if((CONFIG_MBEDTLS_SHA224_SHA256_SM3_LINKEDSEMI_HARDWARE_ALT)
-      OR (CONFIG_MBEDTLS_SHA256_SM3_LINKEDSEMI_OTBN_ALT))
+    if((CONFIG_MBEDTLS_SHA224_SHA256_LINKEDSEMI_HARDWARE_ALT)
+      OR (CONFIG_MBEDTLS_SM3_LINKEDSEMI_HARDWARE_ALT)
+      OR (CONFIG_MBEDTLS_SHA224_SHA256_LINKEDSEMI_OTBN_ALT)
+      OR (CONFIG_MBEDTLS_SM3_LINKEDSEMI_OTBN_ALT))
       list(APPEND mbedtls_base_src
         ${ZEPHYR_CURRENT_MODULE_DIR}/library/sha256_alt.c
       )
@@ -135,6 +137,12 @@ zephyr_interface_library_named(mbedTLS)
     if(CONFIG_MBEDTLS_ECDSA_SECP256R1_SECP384R1_SM2_LINKEDSEMI_OTBN_ALT)
       list(APPEND mbedtls_base_src
         ${ZEPHYR_CURRENT_MODULE_DIR}/library/ecdsa_alt.c
+      )
+    endif()
+
+    if(CONFIG_MBEDTLS_RSA_LINKEDSEMI_OTBN_ALT)
+      list(APPEND mbedtls_base_src
+        ${ZEPHYR_CURRENT_MODULE_DIR}/library/rsa_alt.c
       )
     endif()
 

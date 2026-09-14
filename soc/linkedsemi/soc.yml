@@ -13,6 +13,8 @@ family:
       cpuclusters:
       - name: cpu1
       - name: cpu2
+      - name: smp
   - name: lsraptor
     socs:
       - name: lsraptor_e906
+      

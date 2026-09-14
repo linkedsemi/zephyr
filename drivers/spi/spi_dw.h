@@ -62,9 +62,7 @@ struct spi_dw_config {
 	uint32_t dma_handshake_tx;
 	uint8_t *timing_calibration_delay_arr;
 	uint32_t timing_calibration_clock_frequency;
-	uint32_t timing_calibration_start_off;
 	bool timing_calibration_disabled;
-	bool timing_calibration_auto_detect_content_disable;
 	IF_ENABLED(CONFIG_PINCTRL, (const struct pinctrl_dev_config *pcfg;))
 	IF_ENABLED(CONFIG_CLOCK_CONTROL, (struct ls_clk_cfg ccfg;))
 	IF_ENABLED(CONFIG_RESET, (struct reset_dt_spec reset;))
@@ -75,6 +73,7 @@ struct spi_dw_data {
 	struct spi_context ctx;
 	struct k_sem dma_rx_sem;
 	struct k_sem dma_tx_sem;
+	int dma_status;
 	uint8_t dfs;	/* dfs in bytes: 1,2 or 4 */
 	uint8_t fifo_diff;	/* cannot be bigger than FIFO depth */
 };

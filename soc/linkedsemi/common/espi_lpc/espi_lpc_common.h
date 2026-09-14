@@ -3,6 +3,7 @@
 #include <zephyr/sys/slist.h>
 #include <zephyr/device.h>
 #include <zephyr/spinlock.h>
+#include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/mbox.h>
 #include <zephyr/sys/atomic.h>
@@ -17,6 +18,43 @@
     #include <zephyr/drivers/clock_control.h>
     #include <soc_clock.h>
 #endif
+
+#define ESPI_SYS_EVT_2_SLP_S5_N	BIT(2)
+#define ESPI_SYS_EVT_2_SLP_S4_N BIT(1)
+#define ESPI_SYS_EVT_2_SLP_S3_N BIT(0)
+
+#define ESPI_SYS_EVT_3_OOB_RST_WARN BIT(2)
+#define ESPI_SYS_EVT_3_PLTRST_N BIT(1)
+#define ESPI_SYS_EVT_3_SUS_STAT_N BIT(0)
+
+#define ESPI_SYS_EVT_4_PME_N_VLD BIT(7)
+#define ESPI_SYS_EVT_4_WAKE_N_VLD BIT(6)
+#define ESPI_SYS_EVT_4_OOB_RST_ACK_VLD BIT(4)
+#define ESPI_SYS_EVT_4_PME_N BIT(3)
+#define ESPI_SYS_EVT_4_WAKE_N BIT(2)
+#define ESPI_SYS_EVT_4_OOB_RST_ACK BIT(0)
+
+#define ESPI_SYS_EVT_5_SLAVE_BOOT_LOAD_STATUS_VLD BIT(7)
+#define ESPI_SYS_EVT_5_ERROR_NONFATAL_VLD BIT(6)
+#define ESPI_SYS_EVT_5_ERROR_FATAL_VLD BIT(5)
+#define ESPI_SYS_EVT_5_SLAVE_BOOT_LOAD_DONE_VLD BIT(4)
+#define ESPI_SYS_EVT_5_SLAVE_BOOT_LOAD_STATUS BIT(3)
+#define ESPI_SYS_EVT_5_ERROR_NONFATAL BIT(2)
+#define ESPI_SYS_EVT_5_ERROR_FATAL BIT(1)
+#define ESPI_SYS_EVT_5_SLAVE_BOOT_LOAD_DONE BIT(0)
+
+#define ESPI_SYS_EVT_6_HOST_RST_ACK_VLD BIT(7)
+#define ESPI_SYS_EVT_6_RCIN_N_VLD BIT(6)
+#define ESPI_SYS_EVT_6_SMI_N_VLD BIT(5)
+#define ESPI_SYS_EVT_6_SCI_N_VLD BIT(4)
+#define ESPI_SYS_EVT_6_HOST_RST_ACK BIT(3)
+#define ESPI_SYS_EVT_6_RCIN_N BIT(2)
+#define ESPI_SYS_EVT_6_SMI_N BIT(1)
+#define ESPI_SYS_EVT_6_SCI_N BIT(0)
+
+#define ESPI_SYS_EVT_7_NMIOUT_N BIT(2)
+#define ESPI_SYS_EVT_7_SMIOUT_N BIT(1)
+#define ESPI_SYS_EVT_7_HOST_RST_WARN BIT(0)
 
 struct peri_ioport_content {
     void (*io_read)(const struct peri_ioport_content *ioport,uint8_t size,void *res);
@@ -75,11 +113,49 @@ struct espi_cfg_recover {
     uint32_t fls_ch3_cfg;
 };
 
+struct espi_sysevent_base {
+    uint8_t s02_ms;
+    uint8_t s03_ms;
+    uint8_t s04_sm;
+    uint8_t s05_sm;
+    uint8_t s06_sm;
+    uint8_t s07_ms;
+};
+
+
+
+#ifdef CONFIG_ESPI_LPC_MBOX
+struct host_bmc_msg_exch {
+    const struct device *dev;
+    void (*rx_callback)(const struct device *dev,void *msg);
+    const struct mbox_dt_spec mbox;
+};
+#define HOST_BMC_MSG_EXCH_INIT(idx,rx_cb,peer_rx_cb) {\
+    .dev = DEVICE_DT_GET(DT_DRV_INST(idx)),     \
+    .rx_callback = rx_cb,\
+    .mbox = MBOX_DT_SPEC_GET(DT_INST_PHANDLE(idx, mbox), mbox),\
+    }
+#else
+struct host_bmc_msg_exch {
+    const struct device *peer;
+    void (*peer_rx_callback)(const struct device *dev,void *msg);
+};
+
+#define GET_PEER_DEV(node_id,local_node_id,...)     \
+    (DT_SAME_NODE(node_id,local_node_id)?0:(uint32_t)DEVICE_DT_GET(node_id))
+#define HOST_BMC_MSG_EXCH_INIT(idx,rx_cb,peer_rx_cb) {\
+    .peer = (const struct device *)(DT_FOREACH_CHILD_STATUS_OKAY_SEP_VARGS(DT_INST_PARENT(idx),GET_PEER_DEV,(+),DT_DRV_INST(idx))),  \
+    .peer_rx_callback = peer_rx_cb, \
+    }
+#endif
+
 struct espi_lpc_ls_config {
 	void (*irq_config_func)(const struct device *);
     void *reg;
     void (*raise_edge_irq)(const struct device *,uint8_t);
     void (*set_level_irq)(const struct device *,uint8_t,uint8_t);
+    struct host_bmc_msg_exch hb_exch;
+    struct espi_sysevent_base *sysevent_base;
     struct espi_cfg_recover *recover_data;
     struct gpio_dt_spec cs;
     IF_ENABLED(CONFIG_PINCTRL, (const struct pinctrl_dev_config *pcfg;))
@@ -91,10 +167,9 @@ struct espi_lpc_ls_data {
     const struct espi_lpc_ls_config *cfg;
     sys_slist_t peri_io;
     sys_slist_t peri_mem;
-	sys_slist_t callbacks;
     union{
         struct espi_data{
-            struct k_spinlock vw_tx_lock;
+            struct k_sem vw_tx_sem;
             struct gpio_callback cs_cb;
         }espi;
         struct {
@@ -106,11 +181,16 @@ struct espi_lpc_ls_data {
 };
 
 #define VUART_FIFO_SIZE 16
+#define VUART_FIFO_MAGIC 0x56554152  /* "VUAR" */
+
 struct host_vuart_fifo {
+    uint32_t init_magic;
     struct fifo_env b2h;
     struct fifo_env h2b;
     uint8_t b2h_buf[VUART_FIFO_SIZE];
     uint8_t h2b_buf[VUART_FIFO_SIZE];
+    bool host_rx_from_vuart;
+    bool host_tx_to_vuart;
 };
 
 enum vuart_hb_msg_type {
@@ -119,6 +199,7 @@ enum vuart_hb_msg_type {
     H_RX_AVAIL,
     H_TX_EMPTY,
     VUART_MODE_SET,
+    VUART_SEND_BREAK,
 };
 
 struct vuart_hb_msg {
@@ -139,32 +220,11 @@ enum kcs_hb_msg_type {
     KCS_OBF_EVENT,
 };
 
-#ifdef CONFIG_ESPI_LPC_MBOX
-struct host_bmc_msg_exch {
-    const struct device *dev;
-    void (*rx_callback)(const struct device *dev,void *msg);
-    const struct mbox_dt_spec mbox_tx;
-    const struct mbox_dt_spec mbox_rx;
-};
-#define HOST_BMC_MSG_EXCH_INIT(idx,rx_cb,peer_rx_cb) {\
-    .dev = DEVICE_DT_GET(DT_DRV_INST(idx)),     \
-    .rx_callback = rx_cb,\
-    .mbox_tx = MBOX_DT_SPEC_GET(DT_INST_PHANDLE(idx, mbox), tx),\
-    .mbox_rx = MBOX_DT_SPEC_GET(DT_INST_PHANDLE(idx, mbox), rx),\
-    }
-#else
-struct host_bmc_msg_exch {
-    const struct device *peer;
-    void (*peer_rx_callback)(const struct device *dev,void *msg);
+struct espi_vwire_msg {
+    uint8_t vw_idx;
 };
 
-#define GET_PEER_DEV(node_id,local_node_id,...)     \
-    (DT_SAME_NODE(node_id,local_node_id)?0:(uint32_t)DEVICE_DT_GET(node_id))
-#define HOST_BMC_MSG_EXCH_INIT(idx,rx_cb,peer_rx_cb) {\
-    .peer = (const struct device *)(DT_FOREACH_CHILD_STATUS_OKAY_SEP_VARGS(DT_INST_PARENT(idx),GET_PEER_DEV,(+),DT_DRV_INST(idx))),  \
-    .peer_rx_callback = peer_rx_cb, \
-    }
-#endif
+
 
 void espi_lpc_raise_edge_irq(const struct device *dev,uint8_t idx);
 
@@ -190,13 +250,17 @@ void vuart_status_send(const struct host_bmc_msg_exch *exch,enum vuart_hb_msg_ty
 
 void vuart_b2h_mode_set(const struct host_bmc_msg_exch *exch,bool host_rx_from_vuart,bool host_tx_to_vuart);
 
-void kcs_env_lock(struct host_kcs_env *env);
+int get_host_vuart_mode_setting(const struct device *dev, uint8_t *rx_enable, uint8_t *tx_enable);
 
-void kcs_env_unlock(struct host_kcs_env *env);
+unsigned int kcs_env_lock(struct host_kcs_env *env);
+
+void kcs_env_unlock(struct host_kcs_env *env,unsigned int key);
 
 void kcs_h2b_send_ibf(const struct host_bmc_msg_exch *exch);
 
 void kcs_b2h_send_obf(const struct host_bmc_msg_exch *exch);
+
+void espi_vwire_msg_send(const struct host_bmc_msg_exch *exch,uint8_t vw_idx);
 
 void host_vuart_rx_callback(const struct device *dev,void *msg);
 
@@ -206,4 +270,9 @@ void bmc_kcs_rx_callback(const struct device *dev,void *msg);
 
 void host_kcs_rx_callback(const struct device *dev,void *msg);
 
+void host_espi_rx_callback(const struct device *dev,void *msg);
+
+void bmc_espi_rx_callback(const struct device *dev,void *msg);
+
+void vuart_ls_send_break(const struct device *dev);
 #endif
