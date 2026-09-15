@@ -5,8 +5,6 @@
 #include <zephyr/sys/atomic.h>
 #include <soc.h>
 #include <platform.h>
-#include "smp/lsqsh_smp.h"
-
 
 static void clic_irq_set_trigger(uint32_t irq, uint32_t flags)
 {
