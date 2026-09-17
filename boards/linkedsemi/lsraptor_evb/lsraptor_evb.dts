@@ -12,6 +12,103 @@
 		zephyr,console = &dwuart12;
 	};
 
+	/*
+	 * MailBox（E906 <-> C908 核间通信）共享 SRAM。
+	 *
+	 * 地址：手册 3.1.2 内存映射里 axi2sram_128 = 0xB0000000..0xB7FFFFFF；
+	 *       0xB0800000 是 mailbox-design.md 定的共享区起点（64 KB 为既定契约值）。
+	 * 段名：zephyr,memory-region 的值【大小写敏感】(edtlib.py str_as_token 不做大写转换)，
+	 *       必须与 drivers/mbox/mbox_linkedsemi.c 的 section("MBOX") 逐字一致，
+	 *       否则该变量会掉进 orphan 段。
+	 * 位置：必须落在 CONFIG_SRAM (0x500000 + 256K) 之外，否则与内核 RAM 重叠。
+	 */
+	mbox_memory: memory@b0800000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		/* 用字面值而非 DT_SIZE_K()：lsraptor.dtsi 没有包含 dts/common/mem.h，
+		 * 该宏在本文件里未定义（lsqsh 是经它的 dtsi 传递带进来的）。
+		 * 0x10000 = 64 KB。 */
+		reg = <0xb0800000 0x10000>;
+		zephyr,memory-region = "MBOX";
+	};
+
+	/*
+	 * 以下三个值已于 2026-09-17 上板【实测确认】，不再是推断。
+	 * 证据：EXP-20260917-01（bringup_mbox 的 probe-auto 序列，ELF 1af3a0d0…）。
+	 *
+	 * interrupts  = <118 3>：cpu_soft0_e906_intr 的 E906 侧编号。
+	 *    手册中断表有两列（第一列 C908、第二列 E906）；定标验证：
+	 *    periph_uart0_intr = 71/85，而板上实测 dwuart12 就是 IRQ 85。
+	 *    实测：使能 118 后写 0x013001f8=1 确实进 ISR。
+	 *    （此前 MailBox 通信方案.md 注释给过相反暗示，实测否定了它。）
+	 *
+	 * intr_clr      = CPU0_SYS_CFG(0x01300000) + CPU_SOFT0_E906_INTR(0x1f8)
+	 * peer_intr_set = CPU1_SYS_CFG(0x60500000) + CPU_SOFT0_C908_INTR(0x2c4)
+	 *    偏移出自 HAL reg_cpu{0,1}_sys.h；交叉验证：手册 3.1.5.1 把
+	 *    dma0_ctl_csr0 标在同一块的 0x01300000+0x1bc，与头文件同源。
+	 *
+	 *    实测确认的寄存器语义（四条线全部对称，互不串扰）：
+	 *      写 1 → 对应 CLIC pending 置位；写 0 → 清除；读回可见（非只读）
+	 *      soft0_e906(0x013001f8) ↔ CLIC118    soft1_e906(0x013001fc) ↔ CLIC116
+	 *      soft0_c908(0x605002c4) ↔ CLIC119    soft1_c908(0x605002c8) ↔ CLIC117
+	 *    这三条与驱动的用法逐条对上：
+	 *      mbox_linkedsemi_intr_clr()     写 0  → 与"写 0 清除"一致
+	 *      mbox_linkedsemi_peer_intr_set()写 1  → 与"写 1 置位"一致
+	 *
+	 *    ★ 其中 peer_intr_set 指向 cpu1_sys 块（C908 的地盘），
+	 *      "E906 能否跨块写"曾是本设计最大的未知。实测：**能写**，
+	 *      且确实置起 CLIC119（= cpu_soft0_c908_intr，C908 该收的那条）。
+	 *      若这条不通，mbox_send() 的拉铃会静默失败而返回 0——现已排除。
+	 *
+	 * intr_mask 不配：CMU910 上没有独立的 mask 寄存器（810/qsh 那套
+	 *    clr/mask/set 三寄存器结构在这里对不上）。驱动用
+	 *    DT_INST_PROP_OR(..., 0) 取值，未配置即跳过，正好。
+	 *    实际的中断使能走 CLIC 的 IE 位（由 irq_enable 完成，实测有效）。
+	 *
+	 * 另：CLIC 的 ATTR 复位值实测为 0xc0（TRIG=00 即【电平触发】，
+	 *    MODE=bits[7:6]=11）。电平触发意味着 pending 跟随信号电平，
+	 *    所以 ISR 一进来必须先清——驱动的 mbox_linkedsemi_isr() 正是
+	 *    先调 intr_clr 再处理，否则会反复重入。
+	 */
+	mbox: mbox {
+		compatible = "linkedsemi,mbox";
+		/* lsraptor.dtsi 把 interrupt-parent 放在 soc 节点【里面】(lsraptor.dtsi:26)，
+		 * 本节点在根下、继承不到，必须显式写（lsqsh 能省是因为它的 dtsi
+		 * 在根级别也设了一份）。 */
+		interrupt-parent = <&intc>;
+		interrupts = <118 3>;
+		intr_clr = <0x013001f8>;
+		peer_intr_set = <0x605002c4>;
+		/* 共享区内 RX fifo 在前；对端镜像必须取 <1> 才能让
+		 * 本核 TX 与对端 RX 落在同一块内存上。
+		 */
+		tx_fifo_first = <0>;
+		#mbox-cells = <5>;
+
+		/*
+		 * 首轮只启用 ch0(KCS)。
+		 *
+		 * 为什么不是一次列全 7 个：驱动里
+		 *   mbox_linkedsemi_send() -> fifo[MBOX_FIFO_TX_SLOT][channel]
+		 * 是拿 channel 【直接当数组下标】用的，而数组按 DT 子节点顺序填。
+		 * 所以通道号必须自 0 起【连续】——若声明 0,1,3,5,6，
+		 * MBOX_NCHANNELS=5 会让 ch5/ch6 返回 -EINVAL、ch3 实际打到 PORT80 的 FIFO。
+		 *
+		 * 完整规划（后续按此顺序补，每加一个都会移动 FIFO 偏移，
+		 * 【两侧 dts 必须同时改】，Linux 侧 mbox_chan_info_assign() 按它自己的
+		 * 顺序算偏移）：
+		 *   ch0 KCS 4x3 | ch1 VUART 8x3 | ch2 MMBI TBD | ch3 PLTRST 4x3
+		 *   ch4 VWIRE TBD | ch5 PORT80 4x3 | ch6 SSIF 64x8
+		 * ch2/ch4 参数至今 TBD（mailbox-design.md 八-4 挂起），
+		 * 故不落成参数——不编造占位值。
+		 */
+		mbox_consumer_kcs: mbox-consumer_kcs {
+			compatible = "vnd,mbox-consumer";
+			/* ch0, TX 4B x 3, RX 4B x 3 —— 出自 MailBox 通信方案.md */
+			mboxes = <&mbox 0 4 3 4 3>;
+			mbox-names = "mbox";
+		};
+	};
+
 };
 
 &dwuart12 {
