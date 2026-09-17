@@ -266,21 +266,43 @@ static void probe_run(void)
 
 	/* ------- 阶段3: 直接置 CLIC pending，单验投递 ------- */
 	printk("\n--- 阶段3: 直接置 CLIC pending 位 —— 绕开 soft 寄存器，单验【投递】---\n");
-	printk("    这里能进 ISR 而阶段2 不能  =>  问题在 soft 寄存器，不在投递路径\n");
+	printk("    ⚠️ 必须先【清源】再测，否则测不出东西：\n");
+	printk("       阶段2 结束时 soft 寄存器还是 1（ISR 只 irq_disable、没清源），\n");
+	printk("       pending 也还挂着。此时一 irq_enable 就会【立刻】重进中断，\n");
+	printk("       count 涨了却跟下面写的 IP 位毫无关系。\n");
+	printk("       2026-09-17 首轮正是栽在这里（count=2 被误归因给 IP 写入），\n");
+	printk("       见 EXP-20260917-01 的更正。下面加了 3p 前置把变量隔离干净。\n");
 
+	/* --- 3p: 清源 + 使能，确认没有残留触发 --- */
+	probe_wr(REG_SOFT0_E906, 0);
+	PROBE_STEP();
+	printk("[3p] w soft0_e906=0 清源 -> IP118=%u（应为 0）\n",
+	       CLICINT_IP(IRQ_SOFT0_E906));
 	irq_enable(IRQ_SOFT0_E906);
 	PROBE_STEP();
+	printk("[3p] enable 118 后 isr118=%u（应与阶段2 结束时【相同】= 没被残留触发）\n",
+	       probe_isr_count[0]);
+
+	/* --- 3a: 现在 IP 才是唯一变量 --- */
 	CLICINT_IP(IRQ_SOFT0_E906) = 1;
 	PROBE_STEP();
-	printk("[3a] set IP118=1 -> isr118=%u\n", probe_isr_count[0]);
+	printk("[3a] set IP118=1 -> isr118=%u（应比 3p 大 1，这才归因于 IP 写入）\n",
+	       probe_isr_count[0]);
 	probe_dump_clic(IRQ_SOFT0_E906);
 	irq_disable(IRQ_SOFT0_E906);
 
+	/* --- 119 同理 --- */
+	probe_wr(REG_SOFT0_C908, 0);
+	PROBE_STEP();
+	printk("[3q] w soft0_c908=0 清源 -> IP119=%u（应为 0）\n",
+	       CLICINT_IP(IRQ_SOFT0_C908));
 	irq_enable(IRQ_SOFT0_C908);
 	PROBE_STEP();
+	printk("[3q] enable 119 后 isr119=%u（应不变）\n", probe_isr_count[1]);
+
 	CLICINT_IP(IRQ_SOFT0_C908) = 1;
 	PROBE_STEP();
-	printk("[3b] set IP119=1 -> isr119=%u\n", probe_isr_count[1]);
+	printk("[3b] set IP119=1 -> isr119=%u（应比 3q 大 1）\n", probe_isr_count[1]);
 	probe_dump_clic(IRQ_SOFT0_C908);
 	irq_disable(IRQ_SOFT0_C908);
 

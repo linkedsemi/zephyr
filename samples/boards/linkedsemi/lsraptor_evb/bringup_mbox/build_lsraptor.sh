@@ -283,8 +283,14 @@ cat <<'EOF'
    ★ 独立复核（不要只信固件自己的判断）：
      x/48bx 0xb0800000          # 逐字节看 env 与数据区
      p/x *(unsigned int*)0xb0800000        # RX env.buf
-     p/x *(unsigned short*)0xb080000c      # RX env.rd_idx
-     p/x *(unsigned short*)0xb080000e      # RX env.wr_idx
+     p/x *(unsigned short*)0xb0800004      # RX env.rd_idx
+     p/x *(unsigned short*)0xb0800006      # RX env.wr_idx
+     p/x *(unsigned short*)0xb0800008      # RX env.length
+     p/x *(unsigned short*)0xb080000a      # RX env.item_size
+   ⚠️ 偏移按 struct fifo_env 的真实布局（RV32）：
+        buf +0(4B) / rd_idx +4 / wr_idx +6 / length +8 / item_size +10
+      即 0xB0800000 + 0x0/0x4/0x6/0x8/0xA。
+      （曾误写成 +0xC/+0xE —— 那是【数据区】不是索引，2026-09-17 外部评审核正）
    ★ 缓存可见性（non-cache 待确认项，本轮只给"可见性"证据，不关闭该项）：
      - CPU 写 → JTAG 读：固件跑完后从 GDB 读 0xb0800000，看能否看到固件写的内容
      - CPU 先读 → JTAG 改 → CPU 再读：GDB 改一个字节，看固件再读是否看到旧值
