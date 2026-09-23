@@ -31,6 +31,10 @@ config MBOX_MODE_SELF
 	bool "self: ch0 FIFO 单侧写入自检"
 	select MBOX
 
+config MBOX_MODE_ECHO
+	bool "echo: ch0 C908 -> E906 -> C908 原样回送"
+	select MBOX
+
 endchoice
 
 source "Kconfig.zephyr"

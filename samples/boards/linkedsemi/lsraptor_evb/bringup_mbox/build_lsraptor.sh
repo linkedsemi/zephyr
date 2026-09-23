@@ -3,12 +3,13 @@
 # build_lsraptor.sh — 一键编译 bringup_mbox (CMU910 / lsraptor_evb)
 #
 # 用法(在 Git Bash 中):
-#   bash build_lsraptor.sh [probe|self]     # 默认 probe
+#   bash build_lsraptor.sh [probe|self|echo] # 默认 probe
 # 也可以直接双击同目录下的 build_lsraptor.bat
 #
 # 模式：
 #   probe — 中断寄存器探测。CONFIG_MBOX=n，直连 IRQ118/119 自己数中断。
 #   self  — ch0 FIFO 单侧写入自检。CONFIG_MBOX=y。上板前必须先跑 probe。
+#   echo  — ch0 C908 -> E906 -> C908 原样回送联调专用镜像。
 #
 # 参考: samples/boards/linkedsemi/lsraptor_evb/bringup_uart12/build_lsraptor.sh
 # ============================================================
@@ -25,11 +26,14 @@ BOARD="lsraptor_evb"
 
 # ---------- 模式 → EXTRA_CONF_FILE / BUILD_DIR ----------
 MODE="${1:-probe}"
+DTC_OVERLAY=""
 case "$MODE" in
     probe) EXTRA_CONF=""               ;;
     self)  EXTRA_CONF="prj_self.conf"  ;;
+    echo)  EXTRA_CONF="prj_echo.conf"
+           DTC_OVERLAY="echo.overlay"  ;;
     *)
-        echo "用法: bash build_lsraptor.sh [probe|self]" >&2
+        echo "用法: bash build_lsraptor.sh [probe|self|echo]" >&2
         exit 2
         ;;
 esac
@@ -53,8 +57,13 @@ rm -rf "$BUILD_DIR"
 
 # 用 EXTRA_CONF_FILE 而非 CONF_FILE：后者按【空格】切分多文件
 # (cmake/modules/kconfig.cmake:100)，传多文件依赖 CMake 列表语义。
-echo "==> 开始编译 (EXTRA_CONF_FILE=${EXTRA_CONF:-无}) ..."
-if [ -n "$EXTRA_CONF" ]; then
+echo "==> 开始编译 (EXTRA_CONF_FILE=${EXTRA_CONF:-无}, DTC_OVERLAY_FILE=${DTC_OVERLAY:-无}) ..."
+if [ -n "$EXTRA_CONF" ] && [ -n "$DTC_OVERLAY" ]; then
+    west build -p auto -b "$BOARD" -d "$BUILD_DIR" -- \
+        -DTOOLCHAIN_HOME="$TOOLCHAIN_BIN" \
+        -DEXTRA_CONF_FILE="$EXTRA_CONF" \
+        -DDTC_OVERLAY_FILE="$DTC_OVERLAY" ./
+elif [ -n "$EXTRA_CONF" ]; then
     west build -p auto -b "$BOARD" -d "$BUILD_DIR" -- \
         -DTOOLCHAIN_HOME="$TOOLCHAIN_BIN" \
         -DEXTRA_CONF_FILE="$EXTRA_CONF" ./
@@ -150,9 +159,9 @@ else
         fi
     else
         if [ "$HAS_FIFO_SYM" -eq 1 ]; then
-            echo "  [OK]   nm: self 版【有】sw_fifo_full（HAL fifo.c 已参与构建）"
+            echo "  [OK]   nm: $MODE 版【有】sw_fifo_full（HAL fifo.c 已参与构建）"
         else
-            echo "  [FAIL] nm: self 版应有 sw_fifo_full"
+            echo "  [FAIL] nm: $MODE 版应有 sw_fifo_full"
             echo "         —— 检查 modules/hal/linkedsemi/zephyr/CMakeLists.txt 的"
             echo "            raptor 块是否把 ../module/static_buffer/fifo.c 加进了"
             echo "            zephyr_library_sources"
@@ -177,7 +186,7 @@ else
             fail=1
         fi
         echo "  [info] nm: MBOX 段 0x$SEC_START..0x$SEC_END ($((SEC_END_D-SEC_START_D)) 字节)"
-        if [ "$MODE" = "self" ]; then
+        if [ "$MODE" != "probe" ]; then
             FIFO_A=$(printf '%s\n' "$SYMS" | awk '$3=="mbox_fifo"{print $1; exit}')
             if [ -z "$FIFO_A" ]; then
                 echo "  [FAIL] nm: 找不到 mbox_fifo"
@@ -201,6 +210,7 @@ info() { printf "  [info] %s = %s\n" "$1" "${2:-未设置}"; }
 info "mode"            "$MODE"
 info "BUILD_DIR"       "$BUILD_DIR"
 info "EXTRA_CONF_FILE" "${EXTRA_CONF:-（无，取 Kconfig default）}"
+info "DTC_OVERLAY_FILE" "${DTC_OVERLAY:-（无）}"
 info "NUM_IRQS"        "$(grep -E '^CONFIG_NUM_IRQS=' "$CONF" | cut -d= -f2)"
 info "SYS_CLOCK_HW_CYCLES_PER_SEC" "$(grep -E '^CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC=' "$CONF" | cut -d= -f2)"
 if [ -f "$DTS" ]; then
@@ -268,7 +278,7 @@ cat <<'EOF'
        set *(unsigned int*)0x013001f8 = 1     # 在 halt 状态下即可，无需"跑一会儿"
      这条不需要 sleep/continue，单次调用就行，没有上面的坑。
 EOF
-else
+elif [ "$MODE" = "self" ]; then
 cat <<'EOF'
 ==> 上板流程 (self —— probe 通过后再跑)
      target remote 10.10.20.134:1025
@@ -295,6 +305,22 @@ cat <<'EOF'
      - CPU 写 → JTAG 读：固件跑完后从 GDB 读 0xb0800000，看能否看到固件写的内容
      - CPU 先读 → JTAG 改 → CPU 再读：GDB 改一个字节，看固件再读是否看到旧值
      - 记录 MHCR 实际值（构建期 CONFIG_DCACHE=y 不等于运行时已使能）
+EOF
+else
+cat <<'EOF'
+==> 上板流程 (echo —— 等 C908 最小测试 client 就绪后再跑)
+
+   1. 在 C908 尚未启动 Mailbox controller/client 时，启动本镜像。
+   2. 串口出现 ECHO_READY 后，C908 才启动其 ch0 测试 client。
+   3. C908 写自己的 TX FIFO 并置 soft1_c908；E906 原样回送 4 字节到
+      C908 RX FIFO 并置 soft1_e906。
+
+   E906 串口期望：
+     ECHO_READY irq=117 clear=0x605002c8 notify=0x013001fc mbox_bytes=192 ...
+     ECHO_STAT rx=N tx=N ...
+
+   通过条件由 C908 逐字节比对确定：发送内容 == 收到回包；并核对 ECHO_STAT
+   没有 invalid、overflow、tx_error。full_retry 只应出现在专门的满后恢复用例。
 EOF
 fi
 

@@ -11,6 +11,15 @@ LOG_MODULE_REGISTER(mbox_linkedsem);
 
 #define DT_DRV_COMPAT linkedsemi_mbox
 
+/*
+ * FIFO env/data reside in SRAM shared with a peer core.  The compiler barrier
+ * alone is insufficient here: the RISC-V fence orders ordinary SRAM traffic
+ * and the soft-interrupt MMIO doorbell.  Producer: data -> wr_idx -> bell.
+ * Consumer: observed wr_idx -> data -> rd_idx.
+ */
+#define MBOX_LINKEDSEMI_FENCE() \
+	__asm__ volatile ("fence iorw, iorw" ::: "memory")
+
 #define MBOX_NCHANNELS        DT_NUM_INST_STATUS_OKAY(vnd_mbox_consumer)
 
 BUILD_ASSERT(MBOX_NCHANNELS > 0, "vnd,mbox-consumer not found");
@@ -61,6 +70,7 @@ __ramfunc static bool general_fifo_put_size(struct fifo_env *ptr, void *data, si
 	} else {
 		uint8_t *elem = ptr->buf;
 		memcpy((void*)(elem + ptr->item_size * GET_WR_IDX(ptr)), data, size);
+		MBOX_LINKEDSEMI_FENCE();
 		if(ptr->wr_idx + 1 == 2*ptr->length) {
 			ptr->wr_idx = 0;
 		} else {
@@ -75,6 +85,7 @@ __ramfunc static bool general_fifo_peek_ptr(struct fifo_env *ptr,void **data)
 	if (sw_fifo_empty(ptr)) {
 		return false;
 	} else {
+		MBOX_LINKEDSEMI_FENCE();
 		uint8_t *elem = ptr->buf;
 		*data = (void*)(elem + ptr->item_size * GET_RD_IDX(ptr));
 		return true;
@@ -83,6 +94,7 @@ __ramfunc static bool general_fifo_peek_ptr(struct fifo_env *ptr,void **data)
 
 __ramfunc static void general_fifo_drop(struct fifo_env *ptr)
 {
+	MBOX_LINKEDSEMI_FENCE();
 	if (ptr->rd_idx + 1 == 2 * ptr->length) {
 		ptr->rd_idx = 0;
 	} else {
@@ -196,6 +208,7 @@ __ramfunc static int mbox_linkedsemi_send(const struct device *dev, uint32_t cha
 #endif
 
 	/* raise the peer cpu interrupt to notify that new data is ready */
+	MBOX_LINKEDSEMI_FENCE();
 	mbox_linkedsemi_peer_intr_set(dev_config);
 
 	return 0;
