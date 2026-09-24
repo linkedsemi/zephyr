@@ -9,7 +9,7 @@
 # 模式：
 #   probe — 中断寄存器探测。CONFIG_MBOX=n，直连 IRQ118/119 自己数中断。
 #   self  — ch0 FIFO 单侧写入自检。CONFIG_MBOX=y。上板前必须先跑 probe。
-#   echo  — ch0 C908 -> E906 -> C908 原样回送联调专用镜像。
+#   echo  — 按 Mailbox 设计文档 §4.1 的六个有效通道 C908 -> E906 -> C908 原样回送联调镜像。
 #
 # 参考: samples/boards/linkedsemi/lsraptor_evb/bringup_uart12/build_lsraptor.sh
 # ============================================================
@@ -308,19 +308,20 @@ cat <<'EOF'
 EOF
 else
 cat <<'EOF'
-==> 上板流程 (echo —— 等 C908 最小测试 client 就绪后再跑)
+==> 上板流程 (echo —— E906 七通道回环)
 
    1. 在 C908 尚未启动 Mailbox controller/client 时，启动本镜像。
-   2. 串口出现 ECHO_READY 后，C908 才启动其 ch0 测试 client。
-   3. C908 写自己的 TX FIFO 并置 soft1_c908；E906 原样回送 4 字节到
-      C908 RX FIFO 并置 soft1_e906。
+   2. 串口先出现 Zephyr 启动 banner。banner 后至少等待 1 秒，
+      再启动 C908 测试 controller/client。之后每 60 秒输出一次 ECHO_STAT
+      汇总及七条 ECHO_FIFO 索引快照。
+   3. 分别在 ch0、ch1、ch2、ch3、ch5、ch6 的 C908 TX FIFO 写入一条
+      该通道规定宽度的数据并置 soft1_c908；E906 原样写入对应的 C908 RX
+      FIFO 并置 soft1_e906。通道几何为 4x3 / 8x3 / 8x16 / 4x3 / 0x0 /
+      8x16 / 64x8；ch4 仅保留布局，不收发数据。
 
-   E906 串口期望：
-     ECHO_READY irq=117 clear=0x605002c8 notify=0x013001fc mbox_bytes=192 ...
-     ECHO_STAT rx=N tx=N ...
-
-   通过条件由 C908 逐字节比对确定：发送内容 == 收到回包；并核对 ECHO_STAT
-   没有 invalid、overflow、tx_error。full_retry 只应出现在专门的满后恢复用例。
+   echo 应用不输出 READY、逐包数据或逐包错误日志。通过条件由 C908 逐字节比对确定：
+   发送内容 == 收到回包。ECHO_STAT 仅为每分钟诊断快照；出现故障时，可结合
+   JTAG 读取共享 FIFO 与 soft1 寄存器诊断。
 EOF
 fi
 
