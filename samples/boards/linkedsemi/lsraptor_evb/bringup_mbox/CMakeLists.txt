@@ -4,6 +4,8 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bringup_mbox)
 
+target_sources(app PRIVATE src/uart8_route.c)
+
 if(CONFIG_MBOX_MODE_ECHO)
   target_sources(app PRIVATE src/echo.c)
 else()

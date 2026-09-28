@@ -26,7 +26,7 @@ BOARD="lsraptor_evb"
 
 # ---------- 模式 → EXTRA_CONF_FILE / BUILD_DIR ----------
 MODE="${1:-probe}"
-DTC_OVERLAY=""
+DTC_OVERLAY="app.overlay"
 case "$MODE" in
     probe) EXTRA_CONF=""               ;;
     self)  EXTRA_CONF="prj_self.conf"  ;;
@@ -63,13 +63,10 @@ if [ -n "$EXTRA_CONF" ] && [ -n "$DTC_OVERLAY" ]; then
         -DTOOLCHAIN_HOME="$TOOLCHAIN_BIN" \
         -DEXTRA_CONF_FILE="$EXTRA_CONF" \
         -DDTC_OVERLAY_FILE="$DTC_OVERLAY" ./
-elif [ -n "$EXTRA_CONF" ]; then
-    west build -p auto -b "$BOARD" -d "$BUILD_DIR" -- \
-        -DTOOLCHAIN_HOME="$TOOLCHAIN_BIN" \
-        -DEXTRA_CONF_FILE="$EXTRA_CONF" ./
 else
     west build -p auto -b "$BOARD" -d "$BUILD_DIR" -- \
-        -DTOOLCHAIN_HOME="$TOOLCHAIN_BIN" ./
+        -DTOOLCHAIN_HOME="$TOOLCHAIN_BIN" \
+        -DDTC_OVERLAY_FILE="$DTC_OVERLAY" ./
 fi
 
 ELF="$BUILD_DIR/zephyr/zephyr.elf"
@@ -239,7 +236,7 @@ if command -v sha256sum >/dev/null 2>&1; then
     echo "     elf sha256    : $(sha256sum "$ELF" | cut -d' ' -f1)"
 fi
 echo "     bitstream     : 待补（唯一一件现在不拿就永久拿不到的信息）"
-echo "     串口          : UART12 @ 0x9600e000, 115200"
+echo "     串口          : UART8 @ 0x42100000, 115200 (GPIO N6 TX / N7 RX)"
 echo ""
 if [ "$MODE" = "probe" ]; then
 cat <<'EOF'
@@ -263,7 +260,7 @@ cat <<'EOF'
      所以：必须有 &、必须 sleep 够长、必须 quit 而不是 interrupt。
      这里用自序列固件，就是要让 GDB 只负责"点火"，不再负责"叫停"。
 
-   串口日志（COM24 @115200）里按三段读，别把原始值当结论：
+   UART8 串口日志（115200）里按三段读，别把原始值当结论：
      阶段1  不使能，只写寄存器 —— 单看 IP 位动不动
              → IP 不动 = 寄存器/信号本身没工作，别去查中断投递
      阶段2  使能后 IE 读回应为 1；顺带看 ATTR 有没有被改写
