@@ -4,9 +4,8 @@
  * The transport geometry is frozen by "CMU910 Mailbox 核间通信设计文档.md"
  * section 4.1.  C908 writes one item to any enabled TX FIFO; E906 copies the
  * exact item before releasing the RX slot and sends it through the matching
- * E906 TX FIFO.  ch2 is drained without a raw echo reply at the C908 team's
- * request, while retaining its 8B x 16 layout. ch4 remains the 0x0
- * reservation and is never sent.
+ * E906 TX FIFO.  All active channels, including ch2, send raw echo replies.
+ * ch4 remains the 0x0 reservation and is never sent.
  *
  * This image validates transport only.  It does not run KCS, VUART, MMBI,
  * VW, Port80, or SSIF production protocols.
@@ -39,7 +38,6 @@
 #define ECHO_CH6_NODE        DT_NODELABEL(mbox_consumer_echo_ch6)
 
 #define ECHO_CHANNEL_COUNT   7U
-#define ECHO_MMBI_CHANNEL    2U
 #define ECHO_ENV_BYTES       sizeof(struct fifo_env)
 #define ECHO_MBOX_BYTES      0x708U
 #define ECHO_MAX_WIDTH       64U
@@ -135,7 +133,6 @@ static atomic_t echo_queue_overflow = ATOMIC_INIT(0);
 static atomic_t echo_tx_full_retries = ATOMIC_INIT(0);
 static atomic_t echo_tx_errors = ATOMIC_INIT(0);
 static atomic_t echo_first_error = ATOMIC_INIT(0);
-static atomic_t echo_no_reply_count = ATOMIC_INIT(0);
 
 static const struct echo_channel *echo_channel_get(uint32_t channel)
 {
@@ -284,12 +281,6 @@ static void echo_mbox_rx(const struct device *dev, mbox_channel_id_t channel,
 
 	/* The MBOX driver advances the shared RX rd_idx after this callback. */
 	atomic_inc(&echo_rx_count);
-	if (channel == ECHO_MMBI_CHANNEL) {
-		/* Keep ch2 layout and drain input, but do not create a raw MMBI reply. */
-		atomic_inc(&echo_no_reply_count);
-		return;
-	}
-
 	frame.channel = channel;
 	frame.size = msg->size;
 	memcpy(frame.bytes, msg->data, frame.size);
@@ -350,12 +341,11 @@ K_THREAD_DEFINE(echo_worker_tid, 1024, echo_worker, NULL, NULL, NULL, 3, 0, 0);
 static void echo_print_snapshot(void)
 {
 	printk("ECHO_STAT rx=%d tx=%d q=%u invalid=%d overflow=%d full_retry=%d "
-	       "tx_error=%d no_reply=%d first_error=%d soft1_e906=%08x soft1_c908=%08x\n",
+	       "tx_error=%d first_error=%d soft1_e906=%08x soft1_c908=%08x\n",
 	       (int)atomic_get(&echo_rx_count), (int)atomic_get(&echo_tx_count),
 	       k_msgq_num_used_get(&echo_queue), (int)atomic_get(&echo_rx_invalid),
 	       (int)atomic_get(&echo_queue_overflow),
 	       (int)atomic_get(&echo_tx_full_retries), (int)atomic_get(&echo_tx_errors),
-	       (int)atomic_get(&echo_no_reply_count),
 	       (int)atomic_get(&echo_first_error),
 	       *(volatile uint32_t *)REG_SOFT1_E906,
 	       *(volatile uint32_t *)REG_SOFT1_C908);
