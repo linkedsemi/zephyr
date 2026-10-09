@@ -3,13 +3,14 @@
 # build_lsraptor.sh — 一键编译 bringup_mbox (CMU910 / lsraptor_evb)
 #
 # 用法(在 Git Bash 中):
-#   bash build_lsraptor.sh [probe|self|echo] # 默认 probe
+#   bash build_lsraptor.sh [probe|self|echo|regionc] # 默认 probe
 # 也可以直接双击同目录下的 build_lsraptor.bat
 #
 # 模式：
 #   probe — 中断寄存器探测。CONFIG_MBOX=n，直连 IRQ118/119 自己数中断。
 #   self  — ch0 FIFO 单侧写入自检。CONFIG_MBOX=y。上板前必须先跑 probe。
 #   echo  — 按 Mailbox 设计文档 §4.1 的六通道原样回送联调镜像（含 ch2）。
+#   regionc — UART12 日志，E906 发起 Region C VUART 往返。
 #
 # 参考: samples/boards/linkedsemi/lsraptor_evb/bringup_uart12/build_lsraptor.sh
 # ============================================================
@@ -32,8 +33,10 @@ case "$MODE" in
     self)  EXTRA_CONF="prj_self.conf"  ;;
     echo)  EXTRA_CONF="prj_echo.conf"
            DTC_OVERLAY="echo.overlay"  ;;
+    regionc) EXTRA_CONF="prj_regionc.conf"
+             DTC_OVERLAY="regionc.overlay" ;;
     *)
-        echo "用法: bash build_lsraptor.sh [probe|self|echo]" >&2
+        echo "用法: bash build_lsraptor.sh [probe|self|echo|regionc]" >&2
         exit 2
         ;;
 esac
@@ -120,6 +123,17 @@ if [ "$MODE" = "probe" ]; then
 else
     chk "MBOX 子系统已开"              '^CONFIG_MBOX=y'
     chk "MBOX LINKEDSEMI 驱动已开"     '^CONFIG_MBOX_LINKEDSEMI=y'
+fi
+
+if [ "$MODE" = "regionc" ]; then
+    chk "Region C 模式"                 '^CONFIG_MBOX_MODE_REGIONC=y'
+    if grep -q 'zephyr,console = &dwuart12' "$DTS" &&
+       grep -q 'dwuart12: dwuart@9600e000' "$DTS"; then
+        echo "  [OK]   UART12 是 console"
+    else
+        echo "  [FAIL] UART12 不是 console"
+        fail=1
+    fi
 fi
 
 echo "  -- 必须不存在 --"
@@ -236,7 +250,11 @@ if command -v sha256sum >/dev/null 2>&1; then
     echo "     elf sha256    : $(sha256sum "$ELF" | cut -d' ' -f1)"
 fi
 echo "     bitstream     : 待补（唯一一件现在不拿就永久拿不到的信息）"
-echo "     串口          : UART8 @ 0x42100000, 115200 (GPIO N6 TX / N7 RX)"
+if [ "$MODE" = "regionc" ]; then
+    echo "     串口          : E906 UART12 @ 0x9600e000, 115200 (仅输出)"
+else
+    echo "     串口          : UART8 @ 0x42100000, 115200 (GPIO N6 TX / N7 RX)"
+fi
 echo ""
 if [ "$MODE" = "probe" ]; then
 cat <<'EOF'
@@ -302,6 +320,19 @@ cat <<'EOF'
      - CPU 写 → JTAG 读：固件跑完后从 GDB 读 0xb0800000，看能否看到固件写的内容
      - CPU 先读 → JTAG 改 → CPU 再读：GDB 改一个字节，看固件再读是否看到旧值
      - 记录 MHCR 实际值（构建期 CONFIG_DCACHE=y 不等于运行时已使能）
+EOF
+elif [ "$MODE" = "regionc" ]; then
+cat <<'EOF'
+==> 上板流程 (Region C VUART，E906 发起)
+
+   1. E906 加载本镜像，UART12 出现 REGION_C_READY 后 30 秒自动发送。
+      UART12 仅用于打印；C908 不可同时驱动同一硬件 UART12。
+   2. C908 在发送前启用现场 VUART client：Region C 基址 0xB0800810，
+       长度 0x40；mailbox ch1 双向 8B x 3。不要沿用 0xB0800030 占位地址。
+   3. C908 从 h2b 读到 45 39 30 36 3a 30 31 0a (E906:01\n)，
+      将相同 8 字节写入 b2h，并发 H_RX_AVAIL。E906 收到后发 B_TX_EMPTY。
+   4. 两侧保存完整日志与实际镜像/DTS 版本。E906 的 REGION_C_RESULT PASS
+      加 C908 原字节记录才可认定本轮 Region C 往返通过。
 EOF
 else
 cat <<'EOF'

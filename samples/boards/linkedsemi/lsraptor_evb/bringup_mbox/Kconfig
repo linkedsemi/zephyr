@@ -35,6 +35,10 @@ config MBOX_MODE_ECHO
 	bool "echo: ch0 C908 -> E906 -> C908 原样回送"
 	select MBOX
 
+config MBOX_MODE_REGIONC
+	bool "regionc: E906 发起 VUART FIFO 双向测试"
+	select MBOX
+
 endchoice
 
 source "Kconfig.zephyr"

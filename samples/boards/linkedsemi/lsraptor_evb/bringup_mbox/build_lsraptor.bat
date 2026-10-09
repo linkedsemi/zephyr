@@ -6,6 +6,7 @@ rem
 rem  Optional mode:  build_lsraptor.bat probe
 rem                  build_lsraptor.bat self
 rem                  build_lsraptor.bat echo
+rem                  build_lsraptor.bat regionc
 rem  (no argument = probe)
 rem
 rem  上板顺序：先 probe 把中断方向与寄存器语义钉死，再跑 self。
@@ -20,7 +21,7 @@ for %%D in ("D:\Program Files\Git\bin\bash.exe" "%ProgramFiles%\Git\bin\bash.exe
 )
 if not defined BASH (
     echo Git Bash not found. Please run the .sh manually in Git Bash:
-    echo   bash "%SH_SCRIPT%" [probe^|self^|echo]
+    echo   bash "%SH_SCRIPT%" [probe^|self^|echo^|regionc]
     pause
     exit /b 1
 )
