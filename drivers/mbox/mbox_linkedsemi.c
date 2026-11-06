@@ -67,7 +67,6 @@ static bool general_fifo_put_size(struct fifo_env *ptr, void *data, size_t size)
 	} else {
 		uint8_t *elem = ptr->buf;
 		memcpy((void*)(elem + ptr->item_size * GET_WR_IDX(ptr)), data, size);
-		MBOX_LINKEDSEMI_FENCE();
 		if(ptr->wr_idx + 1 == 2*ptr->length) {
 			ptr->wr_idx = 0;
 		} else {
@@ -82,7 +81,6 @@ static bool general_fifo_peek_ptr(struct fifo_env *ptr,void **data)
 	if (sw_fifo_empty(ptr)) {
 		return false;
 	} else {
-		MBOX_LINKEDSEMI_FENCE();
 		uint8_t *elem = ptr->buf;
 		*data = (void*)(elem + ptr->item_size * GET_RD_IDX(ptr));
 		return true;
@@ -91,7 +89,6 @@ static bool general_fifo_peek_ptr(struct fifo_env *ptr,void **data)
 
 static void general_fifo_drop(struct fifo_env *ptr)
 {
-	MBOX_LINKEDSEMI_FENCE();
 	if (ptr->rd_idx + 1 == 2 * ptr->length) {
 		ptr->rd_idx = 0;
 	} else {
@@ -213,7 +210,6 @@ static int mbox_linkedsemi_send(const struct device *dev, uint32_t channel, cons
 	}
 
 	/* raise the peer cpu interrupt to notify that new data is ready */
-	MBOX_LINKEDSEMI_FENCE();
 	mbox_linkedsemi_peer_intr_set(dev_config);
 
 	return 0;
