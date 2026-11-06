@@ -12,12 +12,19 @@ properties:
   interrupts:
     required: true
 
-  cs-gpios:
+  reset-gpios:
     type: phandle-array
+    description: |
+      GPIO connected to the host reset signal, active low. A falling-edge
+      interrupt is configured on this pin; when it fires, the driver sends
+      the eSPI virtual wire SLAVE_BOOT_LOAD_DONE.
 
-  sysevent-base:
+  h2b-vw-base:
     type: int
     required: true
+
+  ms-vw-idx:
+    type: array
 
   mbox:
     type: phandle

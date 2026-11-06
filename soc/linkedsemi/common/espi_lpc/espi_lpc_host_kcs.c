@@ -91,10 +91,8 @@ static int host_kcs_ls_init(const struct device *dev)
     memset(cfg->kcs_env,0,sizeof(*cfg->kcs_env));
     data->io_data.content = &cfg->data;
     data->io_cmd_stt.content = &cfg->cmd_stt;
-    int key = arch_irq_lock();
     espi_lpc_add_ioport(cfg->espi_lpc,&data->io_data);
     espi_lpc_add_ioport(cfg->espi_lpc,&data->io_cmd_stt);
-    arch_irq_unlock(key);
     return 0;
 }
 

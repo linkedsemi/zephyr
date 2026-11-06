@@ -23,9 +23,14 @@
 #include "ls_hal_qspiv2.h"
 #include "ls_msp_qspiv2.h"
 #include "soc.h"
+#include "ls_crypto_clock.h"
 #include "soc_reset.h"
 #include "soc_boot.h"
-#include "otbn/ls_otbn_config.h"
+#include "ls_otbn_config.h"
+/* The OTBN delegation channel is brought up by the bus itself (a SYS_INIT in
+ * otbn_delegation.c), not from here: this file's soc_late_init_hook() is weak
+ * and the SMP build defines it strongly elsewhere, which would silently drop
+ * the call. */
 #include "ls_hal_otp_ctrl.h"
 
 #if defined(CONFIG_SMP)
@@ -263,7 +268,7 @@ static void peripheral_init()
     REG_FIELD_WR(SYSC_APP_AWO->PD_AWO_CLK_CTRL1, SYSC_APP_AWO_CLK_SEL_PSRAM_FLT, 0x2); /* bypass */
 #endif
     REG_FIELD_WR(SYSC_APP_AWO->PD_AWO_CLK_CTRL1, SYSC_APP_AWO_CLK_SEL_USB2, 0x4); /* dpll_48M */
-    REG_FIELD_WR(SYSC_APP_AWO->PD_AWO_CLK_CTRL1, SYSC_APP_AWO_CLK_SEL_I3C, 0x1);
+    REG_FIELD_WR(SYSC_APP_AWO->PD_AWO_CLK_CTRL1, SYSC_APP_AWO_CLK_SEL_I3C, 0x2);
     /*
     i3c clock
         clk_pbus4: 0x4 , 75Mhz
@@ -413,10 +418,12 @@ static void peripheral_init()
     APP_PMU->PECI_PAD_CFG.PD_PU |= 0x2 << 16;
     APP_PMU->PECI_PAD_CFG.DS_IEN &= ~(0x2);
 
-    ls_clock_control_on_reset_line_toggle_once(CALC_SHA_CLOCK, CALC_SHA_RESET);
-    ls_clock_control_on_reset_line_toggle_once(SHA512_CLOCK, SHA512_RESET);
-    ls_clock_control_on_reset_line_toggle_once(CALC_SM4_CLOCK, CALC_SM4_RESET);
-    ls_clock_control_on_reset_line_toggle_once(CRYPT_CLOCK, CRYPT_RESET);
+    /* prepare() is a no-op when the clock is already on, so a CPU1 reset
+     * while CPU2 keeps running does not disturb an engine CPU2 is using. */
+    (void)ls_crypto_clock_prepare(LS_CRYPTO_CLK_SHA256);
+    (void)ls_crypto_clock_prepare(LS_CRYPTO_CLK_SHA512);
+    (void)ls_crypto_clock_prepare(LS_CRYPTO_CLK_SM4);
+    (void)ls_crypto_clock_prepare(LS_CRYPTO_CLK_AES256);
     ls_clock_control_on_reset_line_toggle_once(OTFAD_AES_CLOCK, OTFAD_AES_RESET);
     ls_clock_control_on_reset_line_toggle_once(WWDT1_CLOCK, WWDT1_RESET);
     ls_clock_control_on_reset_line_toggle_once(NIST_TRNG_CLOCK, NIST_TRNG_RESET);
@@ -630,11 +637,9 @@ __weak void soc_early_init_hook(void)
         memset((void *)DT_REG_ADDR(DT_NODELABEL(mbox_memory)), 0, DT_REG_SIZE(DT_NODELABEL(mbox_memory)));
     }
 #endif
-#if DT_NODE_EXISTS(DT_NODELABEL(otp_config_adc_trim_memory))
-	HAL_OTP_CTRL_Init();
+    HAL_OTP_CTRL_Init();
 	(void)HAL_OTP_Read(0x0c, (uint8_t *)LS_SHARED_ADC_TRIM_ADDR,
 			   sizeof(struct adc_otp_trim));
-#endif
     if (!is_app_cpu_running()) {
 #if defined(CONFIG_PSRAM)
         psram_init();
@@ -821,17 +826,10 @@ __weak void soc_late_init_hook(void)
     }
 #endif /* CONFIG_BOOT_CPU2 */
 
-#if defined(CONFIG_WOLFSSL_LINKEDSEMI_OTBN_DELEGATION_SERVER)
-    ls_otbn_delegation_server_chanels_init();
-#endif
-
 }
 #else
 __weak void soc_late_init_hook(void)
 {
-#if defined(CONFIG_WOLFSSL_LINKEDSEMI_OTBN_DELEGATION_CLIENT)
-    ls_otbn_delegation_client_chanels_init();
-#endif
 }
 #endif /*(DT_NODE_HAS_STATUS(DT_NODELABEL(cpu1), okay)) */
 #endif /*!defined(CONFIG_SMP)*/
@@ -895,3 +893,8 @@ int wwdt1_tpm_init(const struct device *tpm_spis_dev, uint32_t timeout_ms)
 }
 
 #endif /* CONFIG_LINKEDSEMI_TPM_WWDT */
+
+uint8_t mbox_initiator_is_peer_working(void)
+{
+    return is_app_cpu_running();
+}

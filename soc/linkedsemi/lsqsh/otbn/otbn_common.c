@@ -14,18 +14,39 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(ls_otbn, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
 
-#define MBEDTLS_ERR_LS_OTBN_BUSY -0x135
 #ifndef CONFIG_LS_OTBN_OPERATION_TIMEOUT_MS
-#define OTBN_OPERATION_TIMEOUT_MS 60000
+#define OTBN_OPERATION_TIMEOUT_MS 15000
 #else
 #define OTBN_OPERATION_TIMEOUT_MS CONFIG_LS_OTBN_OPERATION_TIMEOUT_MS
 #endif
+
+#ifndef CONFIG_LS_OTBN_KEYGEN_OPERATION_TIMEOUT_MS
+#define OTBN_KEYGEN_OPERATION_TIMEOUT_MS 180000
+#else
+#define OTBN_KEYGEN_OPERATION_TIMEOUT_MS CONFIG_LS_OTBN_KEYGEN_OPERATION_TIMEOUT_MS
+#endif
+
+static otbn_firmware_t current_obtn_firmware = OTBN_FIRMWARE_UNUSED;
+
+/**
+ * @brief Return the appropriate command timeout for the current firmware.
+ *
+ * RSA key generation involves repeated random prime searching and can take
+ * up to a minute or more (RSA-2048 worst case ~72 s, RSA-4096 several
+ * minutes); all other OTBN operations finish well within 15 s.
+ */
+static uint32_t ls_otbn_timeout_for_cmd(void)
+{
+    if (current_obtn_firmware == OTBN_FIRMWARE_RSA_KEYGEN) {
+        return OTBN_KEYGEN_OPERATION_TIMEOUT_MS;
+    }
+    return OTBN_OPERATION_TIMEOUT_MS;
+}
 
 static K_MUTEX_DEFINE(otbn_lock);
 static K_SEM_DEFINE(wait_complete, 0, 1);
 static bool otbn_inited;
 static volatile struct k_thread *otbn_owner_thread = NULL;
-static otbn_firmware_t current_obtn_firmware = OTBN_FIRMWARE_UNUSED;
 /* Firmware image currently held in IMEM, per the last confirm call.
  * IMEM persists across sessions (acquire/release only arbitrate ownership),
  * so this state must too. Reset on module init/deinit, which reset the core. */
@@ -56,47 +77,65 @@ static void LS_OTBN_IRQHandler(void)
 
 static void LS_OTBN_SYSC_IRQHandler(void)
 {
-    uint32_t intr = SYSC_SEC_CPU->OTBN_INTR_STT;
-    if (intr & CO_BIT(0))
+    uint8_t count;
+    uint32_t intr;
+
+    while (1)
     {
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(0);
-    }
-    if (intr & CO_BIT(1))
-    {
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(1);
-    }
-    if (intr & CO_BIT(2))
-    {
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(2);
-    }
-    if (intr & CO_BIT(3))
-    {
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(3);
-    }
-    if (intr & 0xf0)
-    {
-        SYSC_SEC_CPU->INTR_CLR_MSK = 0xf0;
-    }
-    if (intr & CO_BIT(8))
-    {
-        SYSC_SEC_CPU->EDN_RND_BUS = s_trng_cb();
-        SYSC_SEC_CPU->OTBN_CTRL2 |= CO_BIT(8)|CO_BIT(9);
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(8);
-    }
-    if (intr & CO_BIT(9))
-    {
-        SYSC_SEC_CPU->EDN_URND_BUS = s_prng_cb();
-        SYSC_SEC_CPU->OTBN_CTRL2 |= CO_BIT(10)|CO_BIT(11);
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(9);
-    }
-    if (intr & CO_BIT(10))
-    {
-        SYSC_SEC_CPU->OTBN_OTP_KEY_0 = ++EDN_URND_BUS_IN;
-        SYSC_SEC_CPU->OTBN_OTP_KEY_1 = ++EDN_URND_BUS_IN;
-        SYSC_SEC_CPU->OTBN_OTP_KEY_2 = ++EDN_URND_BUS_IN;
-        SYSC_SEC_CPU->OTBN_OTP_KEY_3 = ++EDN_URND_BUS_IN;
-        SYSC_SEC_CPU->OTBN_CTRL2 |= CO_BIT(12);
-        SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(10);
+        intr = SYSC_SEC_CPU->OTBN_INTR_STT & SYSC_SEC_CPU_OTBN_INTR_STT_MASK;
+        if (intr == 0)
+        {
+            break;
+        }
+        if (intr & CO_BIT(0))
+        {
+            SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(0);
+        }
+        if (intr & CO_BIT(1))
+        {
+            SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(1);
+        }
+        if (intr & CO_BIT(2))
+        {
+            SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(2);
+        }
+        if (intr & CO_BIT(3))
+        {
+            SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(3);
+        }
+        if (intr & 0xf0)
+        {
+            SYSC_SEC_CPU->INTR_CLR_MSK = 0xf0;
+        }
+        if (intr & CO_BIT(8))
+        {
+            count = 8;
+            while(count--)
+            {
+                SYSC_SEC_CPU->EDN_RND_BUS = s_trng_cb();
+                SYSC_SEC_CPU->OTBN_CTRL2 |= CO_BIT(8)|CO_BIT(9);
+                SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(8);
+            }
+        }
+        if (intr & CO_BIT(9))
+        {
+            count = 8;
+            while(count--)
+            {
+                SYSC_SEC_CPU->EDN_URND_BUS = s_prng_cb();
+                SYSC_SEC_CPU->OTBN_CTRL2 |= CO_BIT(10)|CO_BIT(11);
+                SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(9);
+            }
+        }
+        if (intr & CO_BIT(10))
+        {
+            SYSC_SEC_CPU->OTBN_OTP_KEY_0 = ++EDN_URND_BUS_IN;
+            SYSC_SEC_CPU->OTBN_OTP_KEY_1 = ++EDN_URND_BUS_IN;
+            SYSC_SEC_CPU->OTBN_OTP_KEY_2 = ++EDN_URND_BUS_IN;
+            SYSC_SEC_CPU->OTBN_OTP_KEY_3 = ++EDN_URND_BUS_IN;
+            SYSC_SEC_CPU->OTBN_CTRL2 |= CO_BIT(12);
+            SYSC_SEC_CPU->INTR_CLR_MSK = CO_BIT(10);
+        }
     }
 }
 
@@ -120,6 +159,12 @@ void ls_otbn_done_callback_unregister(void)
 
 void ls_otbn_module_init(void)
 {
+#if defined(CONFIG_LS_OTBN_DELEGATION_CLIENT)
+    /* Delegation client: the unit belongs to the peer core. Clocking, resetting
+     * or running the EDN handshake here would disturb the peer's server, so
+     * there is nothing to initialise locally. */
+    return;
+#endif
     if (otbn_inited) {
         return;
     }
@@ -152,6 +197,10 @@ void ls_otbn_module_init(void)
 
 void ls_otbn_module_reset(void)
 {
+#if defined(CONFIG_LS_OTBN_DELEGATION_CLIENT)
+    /* See ls_otbn_module_init(): a delegation client must not touch the unit. */
+    return;
+#endif
     SYSC_SEC_CPU->PD_CPU_CLKG[1] = SYSC_SEC_CPU_CLKG_CLR_OTBN_MASK;
     SYSC_SEC_CPU->PD_CPU_SRST[1] = SYSC_SEC_CPU_SRST_CLR_OTBN_MASK;
     SYSC_SEC_CPU->PD_CPU_SRST[1] = SYSC_SEC_CPU_SRST_SET_OTBN_MASK;
@@ -164,6 +213,11 @@ void ls_otbn_module_reset(void)
 
 static int ls_otbn_interrupt_init(void)
 {
+#if defined(CONFIG_LS_OTBN_DELEGATION_CLIENT)
+    /* A delegation client never executes an OTBN command locally, so it has no
+     * use for the OTBN interrupts -- leave them unwired. */
+    return 0;
+#endif
     IRQ_CONNECT(OTBN_SYSC_IRQN, 3, LS_OTBN_SYSC_IRQHandler, NULL, 0);
     IRQ_CONNECT(OBTN_IRQN, 3, LS_OTBN_IRQHandler, NULL, 0);
 
@@ -173,6 +227,14 @@ SYS_INIT(ls_otbn_interrupt_init, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEVICE
 
 int ls_otbn_module_deinit(void)
 {
+#if defined(CONFIG_LS_OTBN_DELEGATION_CLIENT)
+    /* Nothing was initialised locally (see ls_otbn_module_init), so there is
+     * nothing to tear down -- and touching the unit here would disturb the
+     * peer's server. This path is reachable without a session, e.g. from a
+     * library's cleanup, which is exactly why the guard is here and not only in
+     * ls_otbn_session_acquire(). */
+    return 0;
+#endif
     LOG_DBG("%s", __func__);
 
     struct k_thread *current_thread = k_current_get();
@@ -201,7 +263,9 @@ int ls_otbn_module_deinit(void)
 
     if (!HAL_OTBN_In_Idle_State()) {
         k_sem_reset(&wait_complete);
-        ret = k_sem_take(&wait_complete, K_MSEC(OTBN_OPERATION_TIMEOUT_MS));
+        ret = k_sem_take(&wait_complete,
+                         K_MSEC(MAX(OTBN_OPERATION_TIMEOUT_MS,
+                                    OTBN_KEYGEN_OPERATION_TIMEOUT_MS)));
         if (ret != 0) {
             LOG_ERR("%s: wait for OTBN completion timeout", __func__);
             k_mutex_unlock(&otbn_lock);
@@ -224,6 +288,17 @@ int ls_otbn_module_deinit(void)
 
 int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
 {
+#if defined(CONFIG_LS_OTBN_DELEGATION_CLIENT)
+    /* This image is a delegation client: it does not own the OTBN, it forwards
+     * its operations to the peer core that runs the server. Driving the local
+     * unit from here would race the server over shared hardware, so the entry
+     * point every OTBN operation starts with refuses instead of half-working.
+     * Applications on a client core are expected to use the delegation entry
+     * points (mbedtls_ls_otbn_* / the library's own proxy APIs). */
+    LOG_ERR("%s: this image delegates OTBN work to the peer core; local OTBN use is not allowed",
+            __func__);
+    return -EPERM;
+#endif
     LOG_DBG("%s, firmware_id=%u, timeout=%u", __func__, firmware_id, timeout);
 
     struct k_thread *current_thread = k_current_get();
@@ -313,7 +388,7 @@ int ls_otbn_cmd(enum otbn_cmd_t cmd)
     k_sem_reset(&wait_complete);
     LSOTBN->INTR_ENABLE = OTBN_INTR_ENABLE_EN_MASK;
     LSOTBN->CMD = cmd;
-    rc = k_sem_take(&wait_complete, K_MSEC(OTBN_OPERATION_TIMEOUT_MS));
+    rc = k_sem_take(&wait_complete, K_MSEC(ls_otbn_timeout_for_cmd()));
     if (rc != 0) {
         if (rc == -EAGAIN) {
             ls_otbn_module_reset();
@@ -322,23 +397,26 @@ int ls_otbn_cmd(enum otbn_cmd_t cmd)
         }
         return rc;
     }
-    rc = HAL_OTBN_Error_Bit_Get();
-    if(rc)
-    {
-        LOG_ERR("otbn cmd error , error bit : 0x%x",rc);
+    uint32_t err = HAL_OTBN_Error_Bit_Get();
+    if (err) {
+        LOG_ERR("otbn cmd error , error bit : 0x%x", err);
     }
 
     /* DONE interrupt may fire before STATUS returns to idle; wait for it. */
     uint32_t start = k_uptime_get_32();
+    uint32_t idle_timeout = ls_otbn_timeout_for_cmd();
     while (!HAL_OTBN_In_Idle_State()) {
-        if (k_uptime_get_32() - start > OTBN_OPERATION_TIMEOUT_MS) {
+        if (k_uptime_get_32() - start > idle_timeout) {
             ls_otbn_module_reset();
             LOG_ERR("%s: wait idle timeout", __func__);
             return -ETIMEDOUT;
         }
     }
 
-    return 0;
+    /* A set error bit means the firmware did not complete as requested, so the
+     * DMEM contents are not a result. Report it instead of returning success:
+     * callers that only see 0 would take the leftover words for output. */
+    return (err != 0) ? -EIO : 0;
 }
 
 static int ls_otbn_hal_status_to_errno(HAL_StatusTypeDef status)
@@ -354,16 +432,6 @@ static int ls_otbn_hal_status_to_errno(HAL_StatusTypeDef status)
         default:
             return -EIO;
         }
-    }
-    return 0;
-}
-
-static int ls_otbn_mem_param_check(uint32_t offset, uint32_t size)
-{
-    if ((offset & 0x3) || (size & 0x3)) {
-        LOG_ERR("%s: offset=%u size=%u not 4-byte aligned",
-                __func__, offset, size);
-        return -EINVAL;
     }
     return 0;
 }

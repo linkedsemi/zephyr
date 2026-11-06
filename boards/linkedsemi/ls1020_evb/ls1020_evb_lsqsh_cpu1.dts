@@ -34,16 +34,10 @@
 
 &soc {
 
-    driver_share_memory: memory@1013e000 {
+    share_memory: memory@1013e000 {
         compatible = "zephyr,memory-region", "mmio-sram";
-        reg = <0x1013e000 0xffc>;
+        reg = <0x1013e000 DT_SIZE_K(4)>;
         zephyr,memory-region = "SHMEM";
-    };
-
-    driver_reset_reason: memory@1013effc {
-        compatible = "zephyr,memory-region", "mmio-sram";
-        reg = <0x1013effc 0x4>;
-        zephyr,memory-region = "RESET_REASON";
     };
 
     mbox_memory: memory@1013f000 {
@@ -58,19 +52,20 @@
         intr_clr = <0x40022028>;
         intr_mask = <0x4002202c>;
         peer_intr_set = <0x40062020>;
-        /* RX fifo first in the shared MBOX region; the peer image
-         * must set tx_fifo_first = <1> to overlap TX/RX fifos.
-         */
-        tx_fifo_first = <0>;
+        initiator = <1>;
         #mbox-cells = <5>;
 
         mbox_consumer_qspi1: mbox-consumer_qspi1 {
             compatible = "vnd,mbox-consumer";
-            mboxes = <&mbox 0 24 1 24 1>;
+            mboxes = <&mbox 0 24 2 24 2>;
             mbox-names = "mbox";
         };
         mbox_consumer_otbn_crypto: mbox-consumer_otbn_crypto {
             compatible = "vnd,mbox-consumer";
+            /* The OTBN delegation bus exchanges a 32-byte frame (see
+             * otbn_delegation.h). Both cores must use the same value: they
+             * share the fifo area.
+             */
             mboxes = <&mbox 1 32 1 32 1>;
             mbox-names = "mbox";
         };

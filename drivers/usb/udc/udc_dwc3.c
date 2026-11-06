@@ -1357,6 +1357,10 @@ static void dwc3_dev_reset(const struct device *dev, const union evt_buf_u *evt)
             dwc3_dep_end_transfer(dev, i, dwc3_data->ep_res_index[i], true);
         }
         dwc3_data->ep_res_allocated[i] = false;
+
+        if (udc_get_ep_cfg(dev, PHY_EP_IDX_2_EP_ADDR(i)) != NULL) {
+            udc_ep_set_busy(dev, PHY_EP_IDX_2_EP_ADDR(i), false);
+        }
     }
 
     dwc3_dev->DCTL &= ~DWC3_DCTL_TSTCTRL_MASK;
@@ -1527,66 +1531,6 @@ static void udc_dwc3_isr_handler(const struct device *dev)
     /* update count */
     dwc3_gbl->GEVNT[0].COUNT = count;
     __ASSERT(!k_msgq_put(&dwc3_data->msgq, &msg, K_NO_WAIT), "dwc3 udc isr msgq error");
-}
-
-static int dwc3_driver_preinit(const struct device *dev)
-{
-    const struct udc_dwc3_config *config = dev->config;
-    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
-    struct udc_data *data = dev->data;
-    uint16_t mps = 512;
-    int err;
-
-    k_mutex_init(&data->mutex);
-    data->caps.rwup = true;
-    data->caps.mps0 = UDC_MPS0_64;
-    data->caps.hs = 1;
-
-    for (int i = 0; i < config->num_out_eps; i++) {
-        config->ep_cfg_out[i].caps.out = 1;
-        if (i == 0) {
-            config->ep_cfg_out[i].caps.control = 1;
-            config->ep_cfg_out[i].caps.mps = 64;
-        } else {
-            config->ep_cfg_out[i].caps.bulk = 1;
-            config->ep_cfg_out[i].caps.interrupt = 1;
-            config->ep_cfg_out[i].caps.iso = 1;
-            config->ep_cfg_out[i].caps.mps = mps;
-        }
-
-        config->ep_cfg_out[i].addr = USB_EP_DIR_OUT | i;
-        err = udc_register_ep(dev, &config->ep_cfg_out[i]);
-        if (err != 0) {
-            LOG_ERR("Failed to register endpoint");
-            return err;
-        }
-    }
-
-    for (int i = 0; i < config->num_in_eps; i++) {
-        config->ep_cfg_in[i].caps.in = 1;
-        if (i == 0) {
-            config->ep_cfg_in[i].caps.control = 1;
-            config->ep_cfg_in[i].caps.mps = 64;
-        } else {
-            config->ep_cfg_in[i].caps.bulk = 1;
-            config->ep_cfg_in[i].caps.interrupt = 1;
-            config->ep_cfg_in[i].caps.iso = 1;
-            config->ep_cfg_in[i].caps.mps = mps;
-        }
-
-        config->ep_cfg_in[i].addr = USB_EP_DIR_IN | i;
-        err = udc_register_ep(dev, &config->ep_cfg_in[i]);
-        if (err != 0) {
-            LOG_ERR("Failed to register endpoint");
-            return err;
-        }
-    }
-
-    dwc3_data->dev = dev;
-    k_msgq_init(&dwc3_data->msgq, (char *)dwc3_data->msgq_buf, sizeof(struct dwc3_msgq_type), DWC3_MSGQ_LENGTH);
-    config->make_thread(dev);
-
-    return 0;
 }
 
 static int udc_dwc3_lock(const struct device *dev)
@@ -2055,7 +1999,7 @@ static int udc_dwc3_init(const struct device *dev)
 #endif
     dwc3_phy_setup(dev);
 
-    return 0;
+    return dwc3_core_soft_reset(dev);
 }
 
 static int udc_dwc3_enable(const struct device *dev)
@@ -2314,7 +2258,11 @@ static int udc_dwc3_ep_clear_halt(const struct device *dev, struct udc_ep_config
 
 static int udc_dwc3_ep_enqueue(const struct device *dev, struct udc_ep_config *const cfg, struct net_buf *const buf)
 {
-    __ASSERT(!udc_ep_is_busy(dev, cfg->addr), "ep %x is busy", cfg->addr);
+    if (udc_ep_is_busy(dev, cfg->addr)) {
+        LOG_ERR("ep %x is busy", cfg->addr);
+        return -EBUSY;
+    }
+
     const struct udc_dwc3_config *config = dev->config;
     uint8_t addr = cfg->addr;
     struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
@@ -2464,6 +2412,72 @@ static void udc_dwc3_thread_handler(void *dev)
             evt.handler(dev, evt.param);
         udc_unlock_internal(dev);
     }
+}
+
+static int dwc3_driver_preinit(const struct device *dev)
+{
+    const struct udc_dwc3_config *config = dev->config;
+    struct udc_dwc3_data *dwc3_data = udc_get_private(dev);
+    struct udc_data *data = dev->data;
+    uint16_t mps = 512;
+    int err;
+
+    err = udc_dwc3_init(dev);
+    if (err) {
+        LOG_ERR("Failed to initialize DWC3");
+        return err;
+    }
+
+    k_mutex_init(&data->mutex);
+    data->caps.rwup = true;
+    data->caps.mps0 = UDC_MPS0_64;
+    data->caps.hs = 1;
+
+    for (int i = 0; i < config->num_out_eps; i++) {
+        config->ep_cfg_out[i].caps.out = 1;
+        if (i == 0) {
+            config->ep_cfg_out[i].caps.control = 1;
+            config->ep_cfg_out[i].caps.mps = 64;
+        } else {
+            config->ep_cfg_out[i].caps.bulk = 1;
+            config->ep_cfg_out[i].caps.interrupt = 1;
+            config->ep_cfg_out[i].caps.iso = 1;
+            config->ep_cfg_out[i].caps.mps = mps;
+        }
+
+        config->ep_cfg_out[i].addr = USB_EP_DIR_OUT | i;
+        err = udc_register_ep(dev, &config->ep_cfg_out[i]);
+        if (err != 0) {
+            LOG_ERR("Failed to register endpoint");
+            return err;
+        }
+    }
+
+    for (int i = 0; i < config->num_in_eps; i++) {
+        config->ep_cfg_in[i].caps.in = 1;
+        if (i == 0) {
+            config->ep_cfg_in[i].caps.control = 1;
+            config->ep_cfg_in[i].caps.mps = 64;
+        } else {
+            config->ep_cfg_in[i].caps.bulk = 1;
+            config->ep_cfg_in[i].caps.interrupt = 1;
+            config->ep_cfg_in[i].caps.iso = 1;
+            config->ep_cfg_in[i].caps.mps = mps;
+        }
+
+        config->ep_cfg_in[i].addr = USB_EP_DIR_IN | i;
+        err = udc_register_ep(dev, &config->ep_cfg_in[i]);
+        if (err != 0) {
+            LOG_ERR("Failed to register endpoint");
+            return err;
+        }
+    }
+
+    dwc3_data->dev = dev;
+    k_msgq_init(&dwc3_data->msgq, (char *)dwc3_data->msgq_buf, sizeof(struct dwc3_msgq_type), DWC3_MSGQ_LENGTH);
+    config->make_thread(dev);
+
+    return 0;
 }
 
 #define UDC_DWC3_DEVICE_DEFINE(n)                                                                                                           \
