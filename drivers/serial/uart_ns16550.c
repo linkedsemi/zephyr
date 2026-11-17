@@ -801,11 +801,6 @@ static int uart_ns16550_init(const struct device *dev)
 
 	ARG_UNUSED(dev_cfg);
 
-	*(uint32_t *)0xA0003150=0xf0000;
-	*(uint32_t *)0xA000303c=0xf0000;
-	*(uint32_t *)0xA000353c=0X0c;
-	*(uint32_t *)0xA000354c=0X0c;
-
 #if defined(CONFIG_CLOCK_CONTROL)
 #if defined(CONFIG_SOC_FAMILY_LS_MCU)
 	if (dev_cfg->cctl_cfg.cctl_dev) {

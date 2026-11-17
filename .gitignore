@@ -105,9 +105,3 @@ Pylint.txt
 SphinxLint.txt
 TextEncoding.txt
 YAMLLint.txt
-
-samples/hello_world/build_lsraptor.bat
-samples/hello_world/build_lsraptor.sh
-samples/net/telnet_810DUT/
-samples/net/telnet_810DUT_usbonly/
-samples/net/telnet_810Golden/
