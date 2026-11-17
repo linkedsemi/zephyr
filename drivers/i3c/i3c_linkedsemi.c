@@ -193,6 +193,11 @@ struct ls_i3c_config {
 	I3C_TypeDef   *base;
 	uint32_t clock_frequency;
     void (*irq_config_func)(const struct device *dev);
+    /* DTS `no-bus-init`: a target may not be powered or ready yet at
+     * kernel init time, where the boot-time enumeration
+     * (RSTDAA/DISEC/SETDASA/DAA) would only produce bus errors.
+     * The application then calls i3c_bus_init() once targets are up. */
+    bool no_bus_init;
     IF_ENABLED(CONFIG_PINCTRL, (const struct pinctrl_dev_config *pcfg;))
     IF_ENABLED(CONFIG_CLOCK_CONTROL, (struct ls_clk_cfg ccfg;))
     IF_ENABLED(CONFIG_RESET, (struct reset_dt_spec reset;))
@@ -367,8 +372,11 @@ static int ls_i3c_cntlr_wave_init(const struct device *dev)
 
     // REG_FIELD_WR(base->TIMINGR1,I3C_TIMINGR1_FREE,free_timing+3);
 	REG_FIELD_WR(base->TIMINGR1,I3C_TIMINGR1_FREE,0x7f);
-	/* SDA_HD：SDA hold time 档位随 I3C 内部计数时钟（= 主频 × 2）配置：
-	 * 50MHz → 0，100MHz 及以上 → 1（config->clock_frequency 即内部计数时钟） */
+	/* SDA_HD: the field is 0.5 *internal counting-clock* cycles.  The
+	 * driver stores that counting clock in clock_frequency (2 x the DT
+	 * core clock), so >=100 MHz here means DT core clock >=50 MHz:
+	 * SDA_HD=1 at 50 MHz and above, 0 below (at 25 MHz one step is a
+	 * full core clock and the waveform breaks, e.g. DAA fails). */
 	if (config->clock_frequency >= 100000000) {
 		REG_FIELD_WR(base->TIMINGR1,I3C_TIMINGR1_SDA_HD,1);
 	} else {
@@ -427,12 +435,14 @@ static int ls_i3c_configure(const struct device *dev, enum i3c_config_type type,
 		struct i3c_config_controller *cntlr_cfg = config;
 
 		if ((cntlr_cfg->scl.i2c == 0U) || (cntlr_cfg->scl.i3c == 0U)) {
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out;
 		}
 		if(cntlr_cfg->supported_hdr != 0)
 		{
 			LOG_ERR("The I3c controller supports only SDR mode");
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out;
 		}
 
 		dev_data->common.ctrl_config.scl.i3c = cntlr_cfg->scl.i3c;
@@ -454,6 +464,7 @@ static int ls_i3c_configure(const struct device *dev, enum i3c_config_type type,
 		memcpy(&dev_data->config_target,config_target,sizeof(struct i3c_config_target));
 		ret = ls_i3c_target_config(dev);
 	}
+out:
 	k_mutex_unlock(&dev_data->lock);
 	return ret;
 }
@@ -677,7 +688,7 @@ static int ls_i3c_init(const struct device *dev)
 	{
 		LOG_DBG("I3C_ROLE_CONTROLLER started\n");
 		/* Perform bus initialization */
-		if(dev_config->common.dev_list.num_i3c > 0)
+		if(!dev_config->no_bus_init && dev_config->common.dev_list.num_i3c > 0)
 		{
 			ret = i3c_bus_init(dev, &dev_config->common.dev_list);
 		}
@@ -688,7 +699,6 @@ static int ls_i3c_init(const struct device *dev)
 
 	return ret;
 }
-
 
 static int i3c_ls_curr_msg_init(const struct device *dev, struct i3c_msg *i3c_msgs,
 				   struct i2c_msg *i2c_msgs, uint8_t num_msgs, uint8_t tgt_addr)
@@ -918,27 +928,86 @@ static void ls_i3c_event_isr_tx(const struct device *dev)
 	}
 }
 
+/* Why the RXFNE drains are bounded, and why a stuck flag is recovered instead
+ * of retried:
+ *
+ *   - RXFNE is a LEVEL interrupt, and CEVR has NO clear-flag for it (it only
+ *     clears FC / RXTGTEND / ERR / IBI / CR / HJ).  So "read until RXFNE
+ *     drops" is not a bounded operation: if the FIFO ever reads empty while
+ *     the flag stays asserted, the loop cannot terminate and the level IRQ is
+ *     re-dispatched forever, which starves the scheduler and the watchdogs.
+ *   - The only way out is to restore the FIFO state machine.  Toggling
+ *     MASTER_EN is the recovery this driver already uses for a BUSY bit that
+ *     will not clear (xfer_reset()), so a stuck flag is handled the same way
+ *     rather than being waited on.
+ */
+#define LS_I3C_RX_DRAIN_MAX 64
+
+static inline bool ls_i3c_rx_fne_stuck(I3C_TypeDef *base)
+{
+	return LL_I3C_IsActiveFlag_RXFNE(base) != 0;
+}
+
+static inline void ls_i3c_recover_rx_stuck(I3C_TypeDef *base)
+{
+	REG_FIELD_WR(base->CFGR, I3C_CFGR_MASTER_EN, 0);
+	REG_FIELD_WR(base->CFGR, I3C_CFGR_MASTER_EN, 1);
+}
+
 static void ls_i3c_event_isr_rx(const struct device *dev)
 {
+	const struct ls_i3c_config *config = dev->config;
 	struct ls_i3c_data *data = dev->data;
+	I3C_TypeDef *base = (I3C_TypeDef *)config->base;
 
 	switch (data->msg_state) {
 	case LS_I3C_MSG: {
 
-		if (ls_i3c_drain_rx_fifo(dev)) {
-			ls_i3c_curr_msg_xfer_next(dev);
+			/* RX FIFO 循环排空：单次 drain 只读 1 字节，
+		 * 若提前返回，RXTGTEND 检查 cur_num_xfer < len 会误判
+		 * 短读并提前 give 信号量。循环读至 RXFNE 清除，
+		 * 保证计数与硬件同步。 */		
+		int budget = LS_I3C_RX_DRAIN_MAX;
+
+		while (LL_I3C_IsActiveFlag_RXFNE(base) && budget-- > 0) {
+			if (ls_i3c_drain_rx_fifo(dev)) {
+				ls_i3c_curr_msg_xfer_next(dev);
+				break;
+			}
+		}
+		if (budget <= 0 && ls_i3c_rx_fne_stuck(base)) {
+			ls_i3c_recover_rx_stuck(base);
 		}
 
 		break;
 	}
-	case LS_I3C_MSG_DAA: {
+	case LS_I3C_MSG_DAA:
+	case LS_I3C_MSG_CCC_P2:
+	case LS_I3C_MSG_CCC:
+		/* These three consume the RX FIFO themselves: ls_i3c_do_daa() and
+		 * the CCC path poll the payload out in thread context.  Draining
+		 * here would steal their bytes. */
 		break;
-	}
-	case LS_I3C_MSG_CCC_P2: {
-		break;
-	}
 	default:
+		/* ERR / IDLE / INVAL: no transfer owns these bytes, so take them
+		 * out of the FIFO -- otherwise RXFNE keeps this level IRQ
+		 * asserted with nobody to service it.  The drain is bounded and
+		 * the flag recovered on purpose; see the note next to
+		 * LS_I3C_RX_DRAIN_MAX for why that is the safe form. */
+	{
+		int budget = LS_I3C_RX_DRAIN_MAX;
+
+		while (LL_I3C_IsActiveFlag_RXFNE(base) && budget-- > 0) {
+			(void)LL_I3C_ReceiveData8(base);
+		}
+		if (ls_i3c_rx_fne_stuck(base)) {
+			/* Still asserted with the FIFO empty: waiting cannot clear it,
+			 * so restore the FIFO state machine.  No log from here -- the
+			 * log path runs too long for an interrupt this hot. */
+			ls_i3c_recover_rx_stuck(base);
+		}
 		break;
+	}
 	}
 }
 
@@ -1090,13 +1159,16 @@ static int ls_i3c_request_transfer_flag(const struct device *dev)
 	data->msg_state = LS_I3C_MSG;
 	// data->sf_state = LS_I3C_SF;
 
-	/* 防上一帧 ERR+FCF 双 give 的信号量残留：错误帧（如地址 NACK）时
-	 * ISR 的 ERR 分支和 FC 分支都会 give device_sync_sem，take 只消费
-	 * 一个，残留计数会让下一笔传输的 k_sem_take 立即返回（不等帧完成
-	 * 就上报成功）。每帧开始前重置计数。 */
+	/* 清残余标志 + 复位信号量计数 + 发起 RequestTransfer 置于同一
+	 * irq_lock 临界区：防止清标志后、RequestTransfer 前被 ISR 抢占
+	 * 并 give 信号量（上一帧滞后 FC/ERR），导致本次 take 提前返回。 */
+	unsigned int key = irq_lock();
+	LL_I3C_ClearFlag_FC(base);
+	LL_I3C_ClearFlag_RXTGTEND(base);
+	LL_I3C_ClearFlag_ERR(base);
 	k_sem_reset(&data->device_sync_sem);
-
 	LL_I3C_RequestTransfer(base);
+	irq_unlock(key);
 
 	/* Wait for whole transfer to complete */
 	if (k_sem_take(&data->device_sync_sem, LS_I3C_TRANSFER_TIMEOUT) != 0) {
@@ -1119,7 +1191,7 @@ static int ls_i3c_request_transfer_flag(const struct device *dev)
 			/* 排空与 ISR 的 RXFNE 分支互斥：残余字节在本窗口内落地
 			 * 时 ISR 可能也在 drain，cur_num_xfer/buf 是共享状态，
 			 * 不互斥会重复读/错位 */
-			unsigned int key = irq_lock();
+			unsigned int drain_key = irq_lock();
 			for (int drain_i = 0; drain_i < 64; drain_i++) {
 				uint32_t rxc = (base->SDATACTRL & I3C_SDATACTRL_RXCOUNT_MASK) >>
 					       I3C_SDATACTRL_RXCOUNT_POS;
@@ -1132,7 +1204,7 @@ static int ls_i3c_request_transfer_flag(const struct device *dev)
 			}
 			/* 落账（含未收满的提前终止消息） */
 			curr_msg->i3c_msg_ptr->num_xfer = curr_msg->cur_num_xfer;
-			irq_unlock(key);
+			irq_unlock(drain_key);
 		}
 	}
 
@@ -1278,7 +1350,8 @@ out_daa:
 		{
 			if (arch_k_cycle_get_64() > stop_exp) {
 				LOG_ERR("%s: DAA wait-frame-complete timeout", dev->name);
-				return -ETIMEDOUT;
+				ret = -ETIMEDOUT;
+				goto out_daa_done;
 			}
 		}
 	}
@@ -1287,14 +1360,9 @@ out_daa:
 	{
 		ret = -EIO;
 		ls_i3c_log_err_type(dev);
-		LL_I3C_ClearFlag_ERR(base);
 	}
 
-	if(__LS_I3C_GET_FLAG(base,I3C_EVR_FCF_MASK))
-	{
-		/* Clear frame complete flag */
-		LL_I3C_ClearFlag_FC(base);
-	}
+out_daa_done:
 	ls_i3c_xfer_reset(base);
 	k_mutex_unlock(&data->lock);
 
@@ -1312,18 +1380,60 @@ out_daa:
  */
 static inline void ls_i3c_xfer_reset(I3C_TypeDef *base)
 {
-    LL_I3C_RequestStatusFIFOFlush(base);
-	while(LL_I3C_IsActiveFlag_RXFNE(base))
-	{
-    	LL_I3C_RequestRxFIFOFlush(base);
+	/* 等总线空闲（BUSY 清零）再 flush：传输进行中 flush 会打断活动帧；
+	 * 超时说明总线异常，软复位 master（禁用+使能 MASTER_EN）恢复 */
+	uint64_t busy_exp = arch_k_cycle_get_64() +
+			    LS_I3C_TRANSFER_POLLING_MODE_TIMEOUT;
+	while (base->EVR & I3C_EVR_BUSY_MASK) {
+		if (arch_k_cycle_get_64() > busy_exp) {
+			REG_FIELD_WR(base->CFGR, I3C_CFGR_MASTER_EN, 0);
+			REG_FIELD_WR(base->CFGR, I3C_CFGR_MASTER_EN, 1);
+			break;
+		}
 	}
-	while(!LL_I3C_IsActiveFlag_TXFE(base))
-	{
-    	LL_I3C_RequestTxFIFOFlush(base);
+
+	/* 清 FCF/ERRF/RXTGTEND 残留标志：跨时钟域同步有滞后，上一帧的标志
+	 * 可能残留到下一帧，被轮询误读为"帧已完成"，导致 FIFO 在活动帧期间
+	 * 被 flush。逐个判断清除，跨时钟域滞后可能需多次。 */
+	uint64_t clr_exp = arch_k_cycle_get_64() +
+			   LS_I3C_TRANSFER_POLLING_MODE_TIMEOUT;
+	while ((base->EVR & (I3C_EVR_FCF_MASK | I3C_EVR_RXTGTENDF_MASK |
+			     I3C_EVR_ERRF_MASK)) && arch_k_cycle_get_64() < clr_exp) {
+		if (base->EVR & I3C_EVR_FCF_MASK) {
+			LL_I3C_ClearFlag_FC(base);
+		}
+		if (base->EVR & I3C_EVR_RXTGTENDF_MASK) {
+			LL_I3C_ClearFlag_RXTGTEND(base);
+		}
+		if (base->EVR & I3C_EVR_ERRF_MASK) {
+			LL_I3C_ClearFlag_ERR(base);
+		}
 	}
-	while(!LL_I3C_IsActiveFlag_CFE(base))
-	{
+	LL_I3C_RequestStatusFIFOFlush(base);
+
+	/* Bounded on purpose: see the note above ls_i3c_rx_fne_stuck().  With an
+	 * errored transfer the FIFO can report empty while RXFNE stays set, and
+	 * these loops would otherwise never terminate. */
+	int budget = LS_I3C_RX_DRAIN_MAX;
+
+	while (LL_I3C_IsActiveFlag_RXFNE(base) && budget-- > 0) {
+		LL_I3C_RequestRxFIFOFlush(base);
+	}
+	budget = LS_I3C_RX_DRAIN_MAX;
+	while (LL_I3C_IsActiveFlag_RXFNE(base) && budget-- > 0) {
+		(void)LL_I3C_ReceiveData8(base);
+	}
+	budget = LS_I3C_RX_DRAIN_MAX;
+	while (!LL_I3C_IsActiveFlag_TXFE(base) && budget-- > 0) {
+		LL_I3C_RequestTxFIFOFlush(base);
+	}
+	budget = LS_I3C_RX_DRAIN_MAX;
+	while (!LL_I3C_IsActiveFlag_CFE(base) && budget-- > 0) {
 		LL_I3C_RequestControlFIFOFlush(base);
+	}
+	if (ls_i3c_rx_fne_stuck(base)) {
+		LOG_WRN("i3c: RXFNE stuck after flush, resetting master");
+		ls_i3c_recover_rx_stuck(base);
 	}
 	//i3c core_clk 和 pbus_clk之间可能存在时间差，需等待确保fifo状态为空
 }
@@ -1396,7 +1506,22 @@ static int ls_i3c_do_ccc(const struct device *dev,
 
 	data->msg_state = LS_I3C_MSG;
 	LL_I3C_RequestTransfer(base);
-	
+
+	/* TSFSET 触发硬件进入可接收控制字状态，须等 CFNFF（控制 FIFO 非满）
+	 * 才能写 CR 控制字，否则控制字写入时机不对。 */
+	{
+		uint64_t cf_exp = arch_k_cycle_get_64() +
+				  LS_I3C_TRANSFER_POLLING_MODE_TIMEOUT;
+		while (__LS_I3C_GET_FLAG(base, I3C_EVR_CFNFF) == 0) {
+			if (arch_k_cycle_get_64() > cf_exp) {
+				LOG_ERR("%s: CCC[0x%02x] TSFSET CFNFF timeout",
+					dev->name, payload->ccc.id);
+				ret = -ETIMEDOUT;
+				goto out_ccc_stop;
+			}
+		}
+	}
+
 	if(i3c_ccc_is_payload_broadcast(payload) == true)
 	{
 		LL_I3C_ControllerHandleCCC(base,payload->ccc.id,payload->ccc.data_len,LL_I3C_GENERATE_STOP);
@@ -1697,18 +1822,10 @@ out_ccc_stop:
 		}
 	}
 
-	if (__LS_I3C_GET_FLAG(base, LL_I3C_EVR_FCF) == SET)
-	{
-		LL_I3C_ClearFlag_FC(base);
-	}	
-
 	/* Check on error flag */
 	if (__LS_I3C_GET_FLAG(base, LL_I3C_EVR_ERRF) == SET)
 	{
-		/* Clear error flag */
 		ls_i3c_log_err_type(dev);
-		LL_I3C_ClearFlag_ERR(base);
-		/* Update returned status value */
 		ret = -EIO;
 	}
 
@@ -1756,7 +1873,7 @@ static int ls_i3c_transfer(const struct device *dev, struct i3c_device_desc *tar
 		return -EINVAL;
 	}
 
-	for(uint8_t i=0;i < num_msgs;i++)  // error
+	for(uint8_t i=0;i < num_msgs; i++)
 	{
 		msgs[i].num_xfer = 0;
 		if(msgs[i].hdr_mode != 0)
@@ -1766,7 +1883,8 @@ static int ls_i3c_transfer(const struct device *dev, struct i3c_device_desc *tar
 		}
 	}
 	k_mutex_lock(&data->lock, K_FOREVER);
-	
+
+	LL_I3C_ClearFlag_FC(base);
 	LL_I3C_EnableIT_FC(base);
 	LL_I3C_EnableIT_CFNF(base);
 	LL_I3C_EnableIT_SFNE(base);
@@ -1774,6 +1892,8 @@ static int ls_i3c_transfer(const struct device *dev, struct i3c_device_desc *tar
 	LL_I3C_EnableIT_TXFNF(base);
 	LL_I3C_ClearFlag_ERR(base);
 	LL_I3C_EnableIT_ERR(base);
+	LL_I3C_ClearFlag_RXTGTEND(base);
+	LL_I3C_EnableIT_RXTGTEND(base);
 
 	ret = i3c_ls_curr_msg_init(dev, msgs, NULL, num_msgs, target->dynamic_addr);
 	if (ret != 0) {
@@ -1813,6 +1933,7 @@ out_transfer:
 	LL_I3C_DisableIT_RXFNE(base);
 	LL_I3C_DisableIT_TXFNF(base);
 	LL_I3C_DisableIT_ERR(base);
+	LL_I3C_DisableIT_RXTGTEND(base);
 	k_mutex_unlock(&data->lock);
 
 	return ret;
@@ -1846,7 +1967,7 @@ static void ls_i3c_log_slave_serrwarn(const struct device *dev, I3C_TypeDef *bas
 		return;
 	}
 
-	LOG_ERR("%s: SERRWARN raw=0x%08x, state=%d, txcount=%lu, rxcount=%lu",
+	LOG_ERR("%s: SERRWARN raw=0x%08x, state=%d, txcount=%u, rxcount=%u",
 		dev->name, err, data->state,
 		(base->SDATACTRL & I3C_SDATACTRL_TXCOUNT_MASK) >> I3C_SDATACTRL_TXCOUNT_POS,
 		(base->SDATACTRL & I3C_SDATACTRL_RXCOUNT_MASK) >> I3C_SDATACTRL_RXCOUNT_POS);
@@ -1978,7 +2099,7 @@ static void ls_i3c_target_isr(const struct device *dev)
 						}
 					}
 				}
-				else if((data->state != LS_I3C_OP_STATE_RD) && I3C_CHECK_FLAG(base->SSTATUS,I3C_SSTATUS_STREQRD_MASK))
+				else if((data->state != LS_I3C_OP_STATE_RD) && I3C_CHECK_FLAG(base->SSTATUS, I3C_SSTATUS_STREQRD_MASK))
 				{
 					/*controller read requset*/
 					uint8_t tx_data;
@@ -2001,14 +2122,19 @@ static void ls_i3c_target_isr(const struct device *dev)
 								(base->SDATACTRL & I3C_SDATACTRL_TXCOUNT_MASK) >>
 								I3C_SDATACTRL_TXCOUNT_POS;
 							if (txcount == 0U) {
-								status = target_cb->read_requested_cb(data->target_config,&tx_data);
+								status = target_cb->read_requested_cb(data->target_config, &tx_data);
 								if(status == 0)
 								{
 									base->SWDATAB = tx_data;
 								}
 								else if(status == 1)
 								{
-									base->SWDATAB = tx_data|I3C_SWDATAB_END0_MASK;
+									base->SWDATAB = tx_data | I3C_SWDATAB_END0_MASK;
+									base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
+								}
+								else if(status < 0)
+								{
+									base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
 								}
 							}
 						}
@@ -2029,10 +2155,6 @@ static void ls_i3c_target_isr(const struct device *dev)
 			{
 				rx_data = (uint8_t)base->SRDATAB;
 				target_cb->write_received_cb(data->target_config, rx_data);
-			}
-			if (base->SSTATUS & I3C_SSTATUS_RXPEND_MASK) {
-				/* 非写相位读 SRDATAB 不弹出导致 budget 耗尽仍有剩字节：
-				 * 只记计数（ISR 内不打印，避免影响时序），由外部观察 */
 			}
 			if(I3C_CHECK_FLAG(base->SSTATUS,I3C_SSTATUS_STREQRD_MASK))
 			{
@@ -2088,6 +2210,11 @@ static void ls_i3c_target_isr(const struct device *dev)
 					else if(status == 1)
 					{
 						base->SWDATAB = byte|I3C_SWDATAB_END0_MASK;
+						base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
+					}
+					else if(status < 0)
+					{
+						base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
 					}
 				}
 			}
@@ -2106,6 +2233,7 @@ static void ls_i3c_target_isr(const struct device *dev)
 				else if(status == 1)
 				{
 					base->SWDATAB = byte|I3C_SWDATAB_END0_MASK;
+					base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
 					break;
 				}
 				else if(status < 0)
@@ -2113,15 +2241,7 @@ static void ls_i3c_target_isr(const struct device *dev)
 					base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
 					break;
 				}
-				// LOG_ERR("tx :SSTATUS=0x%x", base->SSTATUS);
 			}
-			// if(I3C_CHECK_FLAG(base->SINTMASKED,I3C_SINTMASK_TXSEND_MASK))
-			// {
-			// 	if((base->SSTATUS && I3C_SSTATUS_STMSG_MASK) == 0)
-			// 	{
-			// 		base->SINTCLR = I3C_SINTCLR_TXSEND_MASK;
-			// 	}
-			// }
 		}
 
 		if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_SLVRST_MASK)) {
@@ -2140,8 +2260,6 @@ static void ls_i3c_target_isr(const struct device *dev)
 				if ((data->state != LS_I3C_OP_STATE_RD) &&
 				    I3C_CHECK_FLAG(base->SSTATUS, I3C_SSTATUS_STREQRD_MASK)) {
 					uint8_t tx_data;
-					// LOG_DBG("START read branch, state=%d, SSTATUS=0x%x",
-					// 	data->state, base->SSTATUS);
 					data->state = LS_I3C_OP_STATE_RD;
 					base->SINTSET = I3C_SINTSET_TXSEND_MASK;
 					if ((target_cb != NULL) &&
@@ -2162,6 +2280,9 @@ static void ls_i3c_target_isr(const struct device *dev)
 								} else if (status == 1) {
 									base->SWDATAB = tx_data |
 										I3C_SWDATAB_END0_MASK;
+									base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
+								} else if (status < 0) {
+									base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
 								}
 							}
 						}
@@ -2169,8 +2290,6 @@ static void ls_i3c_target_isr(const struct device *dev)
 				} else if ((data->state != LS_I3C_OP_STATE_WR) &&
 					   I3C_CHECK_FLAG(base->SSTATUS,
 							  I3C_SSTATUS_STREQWR_MASK)) {
-					// LOG_DBG("START write branch, state=%d, SSTATUS=0x%x",
-					// 	data->state, base->SSTATUS);
 					data->state = LS_I3C_OP_STATE_WR;
 					if ((target_cb != NULL) &&
 					    (target_cb->write_requested_cb != 0)) {
@@ -2231,8 +2350,6 @@ static void ls_i3c_target_isr(const struct device *dev)
 						(base->SDYNADDR&I3C_SDYNADDR_DADDR_MASK) >> I3C_SDYNADDR_DADDR_POS;
 				}
 			} else if (target_config != NULL) {
-				/* RSTDAA 等导致动态地址丢失：同步清掉软件记账，
-				 * 避免残留陈旧地址被应用误用 */
 				config_tgt->dynamic_addr = 0;
 			}
 		}
@@ -2361,12 +2478,31 @@ static void ls_i3c_isr(const struct device *dev)
 		}
 	}
 
-	/* Target read early termination flag (only used during CCC commands)*/
+	/* Target read early termination flag. */
 	if (LL_I3C_IsActiveFlag_RXTGTEND(base) && LL_I3C_IsEnabledIT_RXTGTEND(base)) {
-		/* A target ended a read request early during a CCC command, move the ptr to the
-		 * next target
-		 */
 		LL_I3C_ClearFlag_RXTGTEND(base);
+		if (data->msg_state == LS_I3C_MSG && curr_msg->xfer_msg_idx < curr_msg->num_msgs &&
+		    !LL_I3C_IsActiveFlag_FC(base)) {
+			bool is_read = ls_i3c_curr_msg_is_i3c(dev) ?
+				((curr_msg->i3c_msg_ptr->flags & I3C_MSG_READ) != 0) :
+				((curr_msg->i2c_msg_ptr->flags & I2C_MSG_READ) != 0);
+			size_t len = ls_i3c_curr_msg_is_i3c(dev) ?
+				curr_msg->i3c_msg_ptr->len : curr_msg->i2c_msg_ptr->len;
+			if (is_read && curr_msg->cur_num_xfer < len &&
+			    curr_msg->xfer_msg_idx == (curr_msg->num_msgs - 1)) {
+				LL_I3C_DisableIT_RXFNE(base);
+				LL_I3C_DisableIT_RXTGTEND(base);
+				/* RXTGTEND 已提前完成本帧读操作并 give 信号量。
+				 * 同帧 FC 到达时 msg_state==IDLE 满足 !=MSG_ERR 条件
+				 * 会再次 give → 清 FC 标志并屏蔽 FC 中断，保证每帧
+				 * device_sync_sem 只 give 一次。FC 由下一笔传输入口
+				 * ls_i3c_transfer / ls_i3c_i2c_api_transfer 重新使能。 */
+				LL_I3C_ClearFlag_FC(base);
+				LL_I3C_DisableIT_FC(base);
+				k_sem_give(&data->device_sync_sem);
+				data->msg_state = LS_I3C_MSG_IDLE;
+			}
+		}
 	}
 
 	/* Frame complete handler */
@@ -2713,6 +2849,10 @@ static int ls_i3c_target_register(const struct device *dev, struct i3c_target_co
 		return -EINVAL;
 	}
 	base->SERRWARN = base->SERRWARN;
+	/* 重新注册时重置状态机：mode switch（unregister/register）后
+	 * data->state 可能残留 RD/WR，导致 ls_i3c_target_tx_write 的
+	 * state==RD 检查拒绝 prefill，TX FIFO 空 → read 返回 0x00/超时。 */
+	data->state = LS_I3C_OP_STATE_IDLE;
 	ls_i3c_enable_target_interrupt(dev,true);
 	return 0;
 }
@@ -2828,6 +2968,7 @@ static int ls_i3c_i2c_api_transfer(const struct device *dev,
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 
+	LL_I3C_ClearFlag_FC(base);
 	LL_I3C_EnableIT_FC(base);
 	LL_I3C_EnableIT_CFNF(base);
 	LL_I3C_EnableIT_SFNE(base);
@@ -2848,6 +2989,7 @@ static int ls_i3c_i2c_api_transfer(const struct device *dev,
 	LL_I3C_DisableIT_RXFNE(base);
 	LL_I3C_DisableIT_TXFNF(base);
 	LL_I3C_DisableIT_ERR(base);
+	LL_I3C_DisableIT_RXTGTEND(base);
 
 	k_mutex_unlock(&data->lock);
 
@@ -2907,6 +3049,7 @@ static const struct i3c_driver_api ls_i3c_driver_api = {
 		.common.dev_list.num_i3c = ARRAY_SIZE(ls_i3c_device_array_##id),                 \
 		.common.dev_list.i2c = ls_i2c_device_array_##id,                             \
 		.common.dev_list.num_i2c = ARRAY_SIZE(ls_i2c_device_array_##id),             \
+		.no_bus_init = DT_INST_PROP_OR(id, no_bus_init, 0),                          \
         IF_ENABLED(CONFIG_PINCTRL, (.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(id), )) \
         IF_ENABLED(DT_HAS_CLOCKS(id), (.ccfg = LS_DT_CLK_CFG_ITEM(id), )) \
         IF_ENABLED(DT_INST_NODE_HAS_PROP(id, resets), (.reset = RESET_DT_SPEC_INST_GET(id), )) \

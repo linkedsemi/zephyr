@@ -5,8 +5,6 @@
 #include <zephyr/sys/atomic.h>
 #include <soc.h>
 #include <platform.h>
-#include "smp/lsqsh_smp.h"
-
 
 static void clic_irq_set_trigger(uint32_t irq, uint32_t flags)
 {
@@ -72,7 +70,7 @@ void riscv_clic_irq_priority_set(uint32_t irq, uint32_t pri, uint32_t flags)
 }
 
 #else /* CONFIG_SMP */
-
+#include "smp/lsqsh_smp.h"
 extern atomic_val_t *p_cpu_pending_ipi;
 
 struct irq_affinity_cfg {
@@ -377,8 +375,10 @@ static int lsqsh_irq_affinity_init(void)
 	atomic_set(&irq_affinity[RV_TIME_IRQN].cpumask, 0);
 	// atomic_set(&irq_affinity[RV_EXT_IRQN].cpumask, 0);
 
-	/* Flash software interrupt is used by both cores for XIP sync. */
-	atomic_set(&irq_affinity[FLASH_SWINT_NUM].cpumask, BIT(0) | BIT(1));
+	/* Flash software interrupt is per-CPU local as well: each core
+	 * triggers it by writing the pending bit of its own CLIC.
+	 */
+	atomic_set(&irq_affinity[FLASH_SWINT_NUM].cpumask, 0);
 
 	return 0;
 }

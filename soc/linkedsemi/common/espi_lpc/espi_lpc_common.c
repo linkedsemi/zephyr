@@ -36,7 +36,7 @@ bool iowr_short(struct espi_lpc_ls_data *espi_lpc,uint8_t size,uint16_t addr,uin
 	return false;
 }
 
-bool memwr_short(struct espi_lpc_ls_data *espi_lpc,uint8_t size,uint32_t addr,uint8_t *data)
+bool espi_lpc_memwr(struct espi_lpc_ls_data *espi_lpc,uint64_t addr,uint16_t size,uint8_t *data)
 {
 	sys_snode_t *ptr;
 	SYS_SLIST_FOR_EACH_NODE(&espi_lpc->peri_mem,ptr){
@@ -49,12 +49,12 @@ bool memwr_short(struct espi_lpc_ls_data *espi_lpc,uint8_t size,uint32_t addr,ui
 	return false;
 }
 
-bool memrd_short(struct espi_lpc_ls_data *espi_lpc,uint8_t size,uint32_t addr,void *res)
+bool espi_lpc_memrd(struct espi_lpc_ls_data *espi_lpc,uint64_t addr,uint16_t size,void *buf)
 {
 	sys_snode_t *ptr;
 	SYS_SLIST_FOR_EACH_NODE(&espi_lpc->peri_mem,ptr){
 		struct peri_mem *mem = CONTAINER_OF(ptr,struct peri_mem,node);
-		if(mem->content->mem_read(mem->content,addr,size,res))
+		if(mem->content->mem_read(mem->content,addr,size,buf))
 		{
 			return true;
 		}
@@ -65,27 +65,61 @@ bool memrd_short(struct espi_lpc_ls_data *espi_lpc,uint8_t size,uint32_t addr,vo
 void espi_lpc_add_ioport(const struct device *dev,struct peri_ioport *ioport)
 {
     struct espi_lpc_ls_data *data = dev->data;
+    k_spinlock_key_t key = k_spin_lock(&data->io_lock);
 	sys_slist_append(&data->peri_io,&ioport->node);
+    k_spin_unlock(&data->io_lock, key);
 }
 
 void espi_lpc_add_mem(const struct device *dev,struct peri_mem *mem)
 {
     struct espi_lpc_ls_data *data = dev->data;
+    k_spinlock_key_t key = k_spin_lock(&data->mem_lock);
 	sys_slist_append(&data->peri_mem,&mem->node);
+    k_spin_unlock(&data->mem_lock, key);
 }
 
 void espi_lpc_remove_ioport(const struct device *dev,struct peri_ioport *ioport)
 {
     struct espi_lpc_ls_data *data = dev->data;
+    k_spinlock_key_t key = k_spin_lock(&data->io_lock);
 	sys_slist_find_and_remove(&data->peri_io,&ioport->node);
+    k_spin_unlock(&data->io_lock, key);
 }
 
 void espi_lpc_remove_mem(const struct device *dev,struct peri_mem *mem)
 {
     struct espi_lpc_ls_data *data = dev->data;
+    k_spinlock_key_t key = k_spin_lock(&data->mem_lock);
 	sys_slist_find_and_remove(&data->peri_mem,&mem->node);
+    k_spin_unlock(&data->mem_lock, key);
 }
 
+#ifdef CONFIG_KCS_AMP_PERTERSON_LOCK
+static inline void amp_lock(struct peterson_lock *lock,uint8_t id)
+{
+	lock->flag[id] = true;
+	lock->turn = !id;
+	while(lock->flag[!id] && lock->turn == !id);
+}
+
+static inline void amp_unlock(struct peterson_lock *lock,uint8_t id)
+{
+	lock->flag[id] = false;
+}
+
+unsigned int kcs_env_lock(struct host_kcs_env *env)
+{
+	unsigned int key = arch_irq_lock();
+	amp_lock(&env->lock,0);
+	return key;
+}
+
+void kcs_env_unlock(struct host_kcs_env *env,unsigned int key)
+{
+	amp_unlock(&env->lock,0);
+	arch_irq_unlock(key);
+}
+#else
 unsigned int kcs_env_lock(struct host_kcs_env *env)
 {
 	unsigned int key = arch_irq_lock();
@@ -101,6 +135,7 @@ void kcs_env_unlock(struct host_kcs_env *env,unsigned int key)
 	atomic_dec(&env->lock);
 	arch_irq_unlock(key);
 }
+#endif
 
 #ifdef CONFIG_ESPI_LPC_MBOX
 static void espi_lpc_mbox_msg_send(const struct mbox_dt_spec *mbox,void *msg_ptr,size_t size)
@@ -162,10 +197,20 @@ void kcs_b2h_send_obf(const struct host_bmc_msg_exch *exch)
 	espi_lpc_mbox_msg_send(&exch->mbox,&kcs_msg,sizeof(kcs_msg));
 }
 
-void espi_vwire_msg_send(const struct host_bmc_msg_exch *exch,uint8_t vw_idx)
+void mmbi_msg_send(const struct host_bmc_msg_exch *exch,struct mmbi_msg *msg)
 {
-	struct espi_vwire_msg vw_msg = {.vw_idx = vw_idx,};
+	espi_lpc_mbox_msg_send(&exch->mbox,msg,sizeof(*msg));
+}
+
+void espi_vwire_msg_send(const struct host_bmc_msg_exch *exch,uint8_t vw_idx,uint8_t vw_val)
+{
+	struct espi_vwire_msg vw_msg = {.vw_idx = vw_idx,.vw_val = vw_val};
 	espi_lpc_mbox_msg_send(&exch->mbox,&vw_msg,sizeof(vw_msg));
+}
+
+void post_code_msg_send(const struct host_bmc_msg_exch *exch,struct pcc_data *data)
+{
+	espi_lpc_mbox_msg_send(&exch->mbox,data,sizeof(*data));
 }
 
 #else
@@ -204,10 +249,23 @@ void kcs_b2h_send_obf(const struct host_bmc_msg_exch *exch)
 	exch->peer_rx_callback(exch->peer,&kcs_msg);
 }
 
-void espi_vwire_msg_send(const struct host_bmc_msg_exch *exch,uint8_t vw_idx)
+void mmbi_msg_send(const struct host_bmc_msg_exch *exch,struct mmbi_msg *msg)
 {
-	struct espi_vwire_msg vw_msg = {.vw_idx = vw_idx,};
+	if (exch->peer == NULL || exch->peer_rx_callback == NULL) {
+		return;
+	}
+	exch->peer_rx_callback(exch->peer,msg);
+}
+
+void espi_vwire_msg_send(const struct host_bmc_msg_exch *exch,uint8_t vw_idx,uint8_t vw_val)
+{
+	struct espi_vwire_msg vw_msg = {.vw_idx = vw_idx,.vw_val = vw_val};
 	exch->peer_rx_callback(exch->peer,&vw_msg);
+}
+
+void post_code_msg_send(const struct host_bmc_msg_exch *exch,struct pcc_data *data)
+{
+	exch->peer_rx_callback(exch->peer,data);
 }
 
 #endif

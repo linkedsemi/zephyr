@@ -472,7 +472,7 @@ static void delegation_server_mbox_callback(const struct device *dev,
 
 static void Flash_Handler()
 {
-    struct arch_esf *args = *(struct arch_esf **)(_current_cpu->irq_stack - 16);
+    struct arch_esf *args = *(struct arch_esf **)(_current_cpu->irq_stack - RISCV_IRQ_STACK_SP_SLOT_SIZE);
     uint32_t (*func)(uint32_t,uint32_t,uint32_t,uint32_t) = (void *)args->a4;
     args->a0 = func(args->a0, args->a1, args->a2, args->a3);
 }
@@ -781,8 +781,6 @@ static struct flash_driver_api flash_ls_api = {
 		(struct flash_partition_attr attr_partition_##idx[] =\
 			{DT_FOREACH_CHILD(DT_INST(idx, fixed_partitions), LS_PARTITION_CHILD)};), \
 		()) \
-	IF_ENABLED(CONFIG_FLASH_OP_DELEGATION_SERVER, (__attribute__((section("SHMEM")))\
-	static struct flash_ls_shared_data flash_ls_shared_data_##idx;)) \
 	static const struct flash_ls_config flash_ls_cfg_##idx = {\
 		.reg = (void *)DT_INST_REG_ADDR(idx),\
 		.dual_mode_only = !DT_INST_PROP(idx,quad_mode),\
@@ -796,7 +794,7 @@ static struct flash_driver_api flash_ls_api = {
 			(.attr = attr_partition_##idx,\
 			.attr_num = DT_CHILD_NUM(DT_INST(idx, fixed_partitions)),), \
 			()) \
-		IF_ENABLED(CONFIG_FLASH_OP_DELEGATION_SERVER, (.shared = &flash_ls_shared_data_##idx,))\
+		IF_ENABLED(CONFIG_FLASH_OP_DELEGATION_SERVER, (.shared = (void *)FLASH_LS_SHARED_DATA_##idx,))\
 	};\
 	static struct flash_ls_data flash_ls_data_##idx;\
 	DEVICE_DT_INST_DEFINE(idx,flash_ls_init,NULL,\
