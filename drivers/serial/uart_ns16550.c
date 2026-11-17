@@ -801,16 +801,6 @@ static int uart_ns16550_init(const struct device *dev)
 
 	ARG_UNUSED(dev_cfg);
 
-#if DT_NODE_HAS_STATUS(DT_NODELABEL(dwuart12), okay)
-	/* Legacy LSRaptor UART12 route: do not apply it to another NS16550 port. */
-	if (dev == DEVICE_DT_GET(DT_NODELABEL(dwuart12))) {
-		*(uint32_t *)0xA0003150 = 0xf0000;
-		*(uint32_t *)0xA000303c = 0xf0000;
-		*(uint32_t *)0xA000353c = 0x0c;
-		*(uint32_t *)0xA000354c = 0x0c;
-	}
-#endif
-
 #if defined(CONFIG_CLOCK_CONTROL)
 #if defined(CONFIG_SOC_FAMILY_LS_MCU)
 	if (dev_cfg->cctl_cfg.cctl_dev) {
