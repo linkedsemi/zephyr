@@ -99,10 +99,6 @@ void __soc_handle_all_irqs(void)
         if (0 == mnxti) {
             break;
         }
-        if (irq_num >= CONFIG_NUM_IRQS) {
-            /* Safety net: a bogus mnxti would index _sw_isr_table out of bounds. */
-            break;
-        }
         entry = &_sw_isr_table[irq_num];
         ctf_top_isr_enter_id(_cpu_id, irq_num);
         __enable_irq();
