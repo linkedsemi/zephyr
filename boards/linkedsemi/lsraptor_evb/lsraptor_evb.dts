@@ -78,10 +78,9 @@
 		interrupts = <118 3>;
 		intr_clr = <0x013001f8>;
 		peer_intr_set = <0x605002c4>;
-		/* 共享区内 RX fifo 在前；对端镜像必须取 <1> 才能让
-		 * 本核 TX 与对端 RX 落在同一块内存上。
-		 */
-		tx_fifo_first = <0>;
+		/* E906 是发起方（initiator）：本核先启动、发布共享区布局；
+		 * 对端 C908 是 follower，其镜像取 <0>。 */
+		initiator = <1>;
 		#mbox-cells = <5>;
 
 		/*
