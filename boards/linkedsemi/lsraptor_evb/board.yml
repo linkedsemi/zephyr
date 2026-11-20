@@ -1,5 +1,6 @@
 board:
   name: lsraptor_evb
+  full_name: LSRaptor EVB
   vendor: linkedsemi
   socs:
   - name: lsraptor_e906

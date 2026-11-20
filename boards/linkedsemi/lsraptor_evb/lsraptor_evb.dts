@@ -84,28 +84,10 @@
 		#mbox-cells = <5>;
 
 		/*
-		 * 首轮只启用 ch0(KCS)。
-		 *
-		 * 为什么不是一次列全 7 个：驱动里
-		 *   mbox_linkedsemi_send() -> fifo[MBOX_FIFO_TX_SLOT][channel]
-		 * 是拿 channel 【直接当数组下标】用的，而数组按 DT 子节点顺序填。
-		 * 所以通道号必须自 0 起【连续】——若声明 0,1,3,5,6，
-		 * MBOX_NCHANNELS=5 会让 ch5/ch6 返回 -EINVAL、ch3 实际打到 PORT80 的 FIFO。
-		 *
-		 * 完整规划（后续按此顺序补，每加一个都会移动 FIFO 偏移，
-		 * 【两侧 dts 必须同时改】，Linux 侧 mbox_chan_info_assign() 按它自己的
-		 * 顺序算偏移）：
-		 *   ch0 KCS 4x3 | ch1 VUART 8x3 | ch2 MMBI TBD | ch3 PLTRST 4x3
-		 *   ch4 VWIRE TBD | ch5 PORT80 4x3 | ch6 SSIF 64x8
-		 * ch2/ch4 参数至今 TBD（mailbox-design.md 八-4 挂起），
-		 * 故不落成参数——不编造占位值。
+		 * consumer 通道节点（ch0 KCS 起）由应用 overlay 提供，
+		 * 见 c908_boot/boards/lsraptor_evb.overlay。
+		 * 通道号必须自 0 起连续，MBOX_NCHANNELS = DT 子节点总数。
 		 */
-		mbox_consumer_kcs: mbox-consumer_kcs {
-			compatible = "vnd,mbox-consumer";
-			/* ch0, TX 4B x 3, RX 4B x 3 —— 出自 MailBox 通信方案.md */
-			mboxes = <&mbox 0 4 3 4 3>;
-			mbox-names = "mbox";
-		};
 	};
 
 };
