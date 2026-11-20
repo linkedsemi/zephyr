@@ -4,7 +4,6 @@ if SOC_FAMILY_LS_MCU
 config ESPI_LPC
     bool
     default y
-    select PCC
 
 config ESPI_LPC_MBOX
     bool "espi lpc mbox for dual core cooperation"
