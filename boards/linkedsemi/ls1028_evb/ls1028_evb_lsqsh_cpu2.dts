@@ -16,6 +16,12 @@
 
 &soc {
 
+    pfr_tpm: memory@100b1000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <(0x100be000 - DT_SIZE_K(52)) DT_SIZE_K(52)>;
+        zephyr,memory-region = "PFR_TPM";
+    };
+
     share_memory: memory@100be000 {
         compatible = "zephyr,memory-region", "mmio-sram";
         reg = <0x100be000 DT_SIZE_K(4)>;

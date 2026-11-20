@@ -35,17 +35,14 @@
         zephyr,memory-region = "MBOX";
     };
 
-    /* PFR_TPM working area (52 KB) used by the customer application. */
-    pfr_tpm: memory@100b2800 {
-        compatible = "zephyr,memory-region", "mmio-sram";
-        reg = <0x100b2800 0xd000>;
-        zephyr,memory-region = "PFR_TPM";
-    };
-
-    /* CPU1 XIP window inside a_sec (0x0-0xc0000). */
-    flash_xip_partition: flash@8022000 {
+    /*
+     * CPU1 XIP window inside a_sec (0x0-0xc0000).
+     * The ordinary bootram stub hardcodes IMAGE_OFFSET 0x10000 and jumps to
+     * FLASH_BASE + 0x10000 + 0x100, so the app must be linked at 0x8010100.
+     */
+    flash_xip_partition: flash@8010100 {
         compatible = "soc-nv-flash";
-        reg = <0x8022000 0x9e000>;
+        reg = <0x8010100 0x9e000>;
         erase-block-size = <4096>;
         write-block-size = <4>;
     };
