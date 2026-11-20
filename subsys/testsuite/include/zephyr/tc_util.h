@@ -26,7 +26,7 @@
 #endif
 
 #if defined CONFIG_ARCH_POSIX
-#include "posix_board_if.h"
+#include <posix_board_if.h>
 #endif
 
 /**
@@ -44,12 +44,27 @@
  *
  * TC_RUNID is any string, that will be converted to a string literal.
  */
+/**
+ * @def TC_PRINT_RUNID_START
+ * @brief Report a Run ID when a test image starts executing
+ *
+ * Counterpart of TC_PRINT_RUNID emitted at the beginning of a run, so
+ * that one run's output is bracketed by two Run ID markers. A start
+ * marker observed while output of an earlier run is still pending
+ * tells a log parser that the device restarted and that the pending
+ * output is stale, without depending on the optional boot banner.
+ *
+ * Prints ``RunID started: <TC_RUNID>`` when \c TC_RUNID is defined,
+ * nothing otherwise.
+ */
 #define TC_STR_HELPER(x) #x
 #define TC_STR(x) TC_STR_HELPER(x)
 #ifdef TC_RUNID
 #define TC_PRINT_RUNID PRINT_DATA("RunID: " TC_STR(TC_RUNID) "\n")
+#define TC_PRINT_RUNID_START PRINT_DATA("RunID started: " TC_STR(TC_RUNID) "\n")
 #else
 #define TC_PRINT_RUNID do {} while (false)
+#define TC_PRINT_RUNID_START do {} while (false)
 #endif
 
 #ifndef PRINT_LINE
@@ -98,19 +113,29 @@ static inline const char *TC_RESULT_TO_STR(int result)
 	}
 }
 
-static uint32_t tc_start_time;
+static uint64_t tc_start_time;
 static uint32_t tc_spend_time;
 
 static inline void get_start_time_cyc(void)
 {
+#if IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
+	tc_start_time = k_cycle_get_64();
+#else
 	tc_start_time = k_cycle_get_32();
+#endif
 }
 
 static inline void get_test_duration_ms(void)
 {
-	uint32_t spend_cycle = k_cycle_get_32() - tc_start_time;
+#if IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
+	uint64_t spend_cycle = k_cycle_get_64() - tc_start_time;
+
+	tc_spend_time = (uint32_t)k_cyc_to_ms_ceil64(spend_cycle);
+#else
+	uint32_t spend_cycle = k_cycle_get_32() - (uint32_t)tc_start_time;
 
 	tc_spend_time = k_cyc_to_ms_ceil32(spend_cycle);
+#endif
 }
 
 #ifndef TC_ERROR
@@ -208,7 +233,7 @@ static inline void print_nothing(const char *fmt, ...)
 	} while (false)
 #endif
 
-#if defined(CONFIG_ARCH_POSIX)
+#if defined(CONFIG_ARCH_POSIX) && !defined(CONFIG_ZTEST_SHELL)
 #include <zephyr/logging/log_ctrl.h>
 #define TC_END_POST(result) do { \
 	LOG_PANIC(); \
