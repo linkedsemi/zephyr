@@ -1,9 +1,3 @@
-/*
- * Customer prot2_poc CPU2 memory layout, taken from
- * code_or_bin/设备树/ali设备树/cpu2_app/cpu2_app/boards/prot2_cpu2.overlay.
- * PFR_TPM belongs to CPU2; CPU1 does not define it.
- * The console stays UART5 because UART4 does not exist on LS1028.
- */
 
 #define SRAM_SIZE         DT_SIZE_K(896)   /* 0x10000000 .. 0x100E0000 */
 #define PFR_TPM_SIZE      DT_SIZE_K(52)

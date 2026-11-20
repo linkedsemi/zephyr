@@ -1,9 +1,3 @@
-/*
- * Customer prot2_poc space layout: CPU1 runs XIP from flash, the CPU2 image
- * is stored at flash 0x8100000 with a header and copied to SRAM on boot.
- * Values mirror code_or_bin/设备树/ali设备树/boards/prot2_poc plus the
- * cpu1_app application overlay.
- */
 
 &chosen {
     zephyr,flash = &flash_xip_partition;
