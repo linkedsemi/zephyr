@@ -434,7 +434,16 @@ static int ls_i3c_configure(const struct device *dev, enum i3c_config_type type,
 	if (type == I3C_CONFIG_CONTROLLER) {
 		struct i3c_config_controller *cntlr_cfg = config;
 
-		if ((cntlr_cfg->scl.i2c == 0U) || (cntlr_cfg->scl.i3c == 0U)) {
+		/* i2c == 0 is a pure I3C bus. i3c_bus_init() always re-applies the
+		 * controller config before RSTDAA/DAA; rejecting that case skips
+		 * every CCC, so SCL never toggles and later private transfers
+		 * also return before the wire because dynamic_addr stays 0.
+		 */
+		if (cntlr_cfg->scl.i3c == 0U) {
+			ret = -EINVAL;
+			goto out;
+		}
+		if ((cntlr_cfg->scl.i2c == 0U) && (dev_config->common.dev_list.num_i2c > 0U)) {
 			ret = -EINVAL;
 			goto out;
 		}
@@ -472,6 +481,8 @@ out:
 static int ls_i3c_config_get(const struct device *dev, enum i3c_config_type type, void *config)
 {
 	struct ls_i3c_data *data = dev->data;
+	const struct ls_i3c_config *dev_config = dev->config;
+	I3C_TypeDef *base = dev_config->base;
 
 	if (config == NULL) {
 		return -EINVAL;
@@ -479,11 +490,21 @@ static int ls_i3c_config_get(const struct device *dev, enum i3c_config_type type
 
 	if (type == I3C_CONFIG_CONTROLLER) {
 		(void)memcpy(config, &data->common.ctrl_config, sizeof(data->common.ctrl_config));
-	}else
-	{
-		(void)memcpy(config, &data->config_target, sizeof(data->config_target));
+	} else {
+		struct i3c_config_target *tgt = config;
+
+		(void)memcpy(tgt, &data->config_target, sizeof(data->config_target));
+		/* Live DA from HW — software cache may be stale if DACHG was missed. */
+		if (base->SDYNADDR & I3C_SDYNADDR_DAVALID_MASK) {
+			tgt->dynamic_addr = (base->SDYNADDR & I3C_SDYNADDR_DADDR_MASK) >>
+					    I3C_SDYNADDR_DADDR_POS;
+			data->config_target.dynamic_addr = tgt->dynamic_addr;
+		} else {
+			tgt->dynamic_addr = 0;
+			data->config_target.dynamic_addr = 0;
+		}
 	}
-	
+
 	return 0;
 }
 
@@ -565,14 +586,14 @@ static void ls_i3c_dev_init(const struct device *dev)
 		if(ctrl_config->is_secondary == true)
 		{
 			/*secondary controller(target)*/
-			config_target->enable = true;
+			config_target->enabled = true;
 			data->cur_role = I3C_ROLE_TARGET;
 			REG_FIELD_WR(base->CFGR,I3C_CFGR_MASTER_EN,0);
 			REG_FIELD_WR(base->SCONFIG,I3C_SCONFIG_SLVENA,1);
 		}else
 		{
 			/*controller*/
-			config_target->enable = false;
+			config_target->enabled = false;
 			data->cur_role = I3C_ROLE_CONTROLLER;
 			REG_FIELD_WR(base->SCONFIG,I3C_SCONFIG_SLVENA,0);
 			REG_FIELD_WR(base->CFGR,I3C_CFGR_MASTER_EN,1);
@@ -580,7 +601,7 @@ static void ls_i3c_dev_init(const struct device *dev)
 	}else
 	{
 		/*only taraget*/
-		config_target->enable = true;
+		config_target->enabled = true;
 		data->cur_role = I3C_ROLE_TARGET;
 		REG_FIELD_WR(base->SCONFIG,I3C_SCONFIG_SLVENA,1);
 		REG_FIELD_WR(base->CFGR,I3C_CFGR_MASTER_EN,0);
@@ -1288,10 +1309,8 @@ static int ls_i3c_do_daa(const struct device *dev)
 			 * 设备（如 RSTDAA 后的 HJ 重连），其 desc 里可能还留着旧地址；
 			 * 允许直接复用原地址，既避免 helper 误报 -EINVAL 中断 DAA，
 			 * 也让重连后地址保持不变，上层无需重新发现设备 */
-			ret = i3c_dev_list_daa_addr_helper(&data->common.attached_dev.addr_slots,
-							   &config->common.dev_list, pid,
-							   false, true,
-							   &target, &dyn_addr);
+			ret = i3c_dev_list_daa_addr_helper(dev, pid, false, true, &target,
+							   &dyn_addr);
 			if (ret != 0) {
 				LOG_ERR("TARGET device address dose not match");
 				LOG_ERR("DAA: Rcvd PID 0x%04x%08x", vendor_id, part_no);
@@ -1304,10 +1323,27 @@ static int ls_i3c_do_daa(const struct device *dev)
 					"list, given dynamic address 0x%02x",
 					dev->name, vendor_id, part_no, dyn_addr);
 			} else {
+				int aret;
+
 				/* Update target descriptor */
 				target->dynamic_addr = dyn_addr;
 				target->bcr = rx_buf[6];
 				target->dcr = rx_buf[7];
+
+				/* IBI 查找走 attached_dev 链表。只写 dynamic_addr
+				 * 时，已分配地址的设备（例如 0x32）仍会被 ISR
+				 * 当成未知设备。attach 会检查槽位是否空闲，所以
+				 * 必须放在下面的 mark 之前。 */
+				aret = i3c_attach_i3c_device(target);
+				if (aret != 0 && aret != -EALREADY) {
+					/* 不能 goto out_daa：8 字 PID 已经收进 FIFO，
+					 * 控制器还在等地址字节。这里退出就写不进
+					 * dyn_addr<<1，这一轮 ENTDAA 会拖到超时，
+					 * 后面的设备也分配不到地址。挂不上只影响
+					 * IBI 查找，地址仍要写到总线上。 */
+					LOG_ERR("%s: attach PID 0x%04x%08x addr 0x%02x failed: %d",
+						dev->name, vendor_id, part_no, dyn_addr, aret);
+				}
 			}
 
 			/* Mark the address as I3C device */
@@ -2164,10 +2200,9 @@ static void ls_i3c_target_isr(const struct device *dev)
 
 			/* Check error or warning has occurred */
 			if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SSTATUS_STOP_MASK) || I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_ERRWARN_MASK)) {
-				/* STOP 分支必须 FLUSHTB：STOP 时清空 TX FIFO，使 stop_cb
-				 * 的 prefill 从 buf[0] 起写，数据流恒为 buf 干净前缀、
-				 * END0 位置正确；不清会让残留与新 prefill 拼接、END0
-				 * 位置漂移。 */
+				/* STOP 分支必须 FLUSHTB：正常结束时 TX FIFO 里也会留下
+				 * 主机没读走的字节。先清空，stop_cb 的 prefill 才从 buf[0]
+				 * 起写，END0 位置才不会被残留字节顶偏。 */
 				base->SDATACTRL |= I3C_SDATACTRL_FLUSHTB_MASK;
 				base->SSTATUS = I3C_SSTATUS_MATCHED_MASK;
 				base->SINTSET = I3C_SINTSET_MATCHED_MASK;
@@ -2899,6 +2934,7 @@ static int ls_i3c_target_tx_write(const struct device *dev, uint8_t *buf, uint16
 	/* 填充期间关闭 TXSEND：防止残留使能态在 FIFO 非满时触发 ISR，
 	 * 导致 read_requested/read_processed 回调与本函数的写交错 */
 	base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
+	base->SDATACTRL |= I3C_SDATACTRL_FLUSHTB_MASK;
 
 	/* IDLE 态不重复 FLUSHTB：ISR 的 STOP 分支已在每笔传输结束时清空
 	 * TX FIFO（见 ls_i3c_target_isr），此处 TXCOUNT=0，续写即从 buf[0]
