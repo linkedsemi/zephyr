@@ -2200,9 +2200,10 @@ static void ls_i3c_target_isr(const struct device *dev)
 
 			/* Check error or warning has occurred */
 			if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SSTATUS_STOP_MASK) || I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_ERRWARN_MASK)) {
-				/* STOP 分支必须 FLUSHTB：正常结束时 TX FIFO 里也会留下
-				 * 主机没读走的字节。先清空，stop_cb 的 prefill 才从 buf[0]
-				 * 起写，END0 位置才不会被残留字节顶偏。 */
+				/* STOP 分支必须 FLUSHTB：STOP 时清空 TX FIFO，使 stop_cb
+				 * 的 prefill 从 buf[0] 起写，数据流恒为 buf 干净前缀、
+				 * END0 位置正确；不清会让残留与新 prefill 拼接、END0
+				 * 位置漂移。 */
 				base->SDATACTRL |= I3C_SDATACTRL_FLUSHTB_MASK;
 				base->SSTATUS = I3C_SSTATUS_MATCHED_MASK;
 				base->SINTSET = I3C_SINTSET_MATCHED_MASK;
@@ -2934,7 +2935,6 @@ static int ls_i3c_target_tx_write(const struct device *dev, uint8_t *buf, uint16
 	/* 填充期间关闭 TXSEND：防止残留使能态在 FIFO 非满时触发 ISR，
 	 * 导致 read_requested/read_processed 回调与本函数的写交错 */
 	base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
-	base->SDATACTRL |= I3C_SDATACTRL_FLUSHTB_MASK;
 
 	/* IDLE 态不重复 FLUSHTB：ISR 的 STOP 分支已在每笔传输结束时清空
 	 * TX FIFO（见 ls_i3c_target_isr），此处 TXCOUNT=0，续写即从 buf[0]
