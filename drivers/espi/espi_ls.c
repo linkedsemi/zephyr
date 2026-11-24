@@ -96,8 +96,15 @@ static void espi_vw_tx(const struct device *dev,uint8_t count,uint8_t idx,uint8_
 	va_list vargs;
 	uint32_t vw_first_word = val<<16|idx<<8|(count - 1);
 	uint8_t *vw_tx = vw_tx_buf_get(dev);
-	k_sem_take(&data->u.espi.vw_tx_sem,K_FOREVER);
-	reg->UP_VWIR_LEN_M1 = count*2;
+	unsigned int key;
+
+	if (k_sem_take(&data->u.espi.vw_tx_sem, K_FOREVER) != 0) {
+		LOG_DBG("vw tx dropped by espi reset, idx=0x%x", idx);
+		return;
+	}
+	/* keep the reset ISRs from re-initializing the controller mid-VW */
+	key = irq_lock();
+	reg->UP_VWIR_LEN_M1 = count * 2;
 	count--;
 	va_start(vargs,val);
 	if(count>0)
@@ -118,6 +125,7 @@ static void espi_vw_tx(const struct device *dev,uint8_t count,uint8_t idx,uint8_
 	va_end(vargs);
 	reg->UP_VWIR_DAT = vw_first_word;
 	reg->STATUS_SET = ESPI_STATUS_ALERT_SET_MASK|ESPI_STATUS_SET_VWIRE_AVAIL_MASK;
+	irq_unlock(key);
 }
 
 #define ESPI_SEND_SCI_TYPE (-4)
@@ -211,12 +219,14 @@ static void espi_reg_init(const struct device *dev)
 						|ESPI_INTR_STT_DN_VWIR_02_MASK|ESPI_INTR_STT_DN_VWIR_03_MASK|ESPI_INTR_STT_DN_VWIR_07_MASK;
 }
 
-static int espi_reset(const struct device *dev)
+static int espi_reset(const struct device *dev, const char *src)
 {
-	#if defined(CONFIG_RESET)
 	const struct espi_lpc_ls_config *dev_config = dev->config;
+	struct espi_lpc_ls_data *data = dev->data;
 	int ret = 0;
 
+	LOG_INF("espi reset #%u (%s)", ++data->espi_reset_cnt, src);
+#if defined(CONFIG_RESET)
 	if (dev_config->reset.dev != NULL) {
 		if (!device_is_ready(dev_config->reset.dev)) {
 			LOG_ERR("Reset controller device is not ready");
@@ -229,7 +239,11 @@ static int espi_reset(const struct device *dev)
 			return ret;
 		}
 	}
-	#endif
+#endif
+	/* reset drops the pending up VW, so VWIR_AVAL never returns the sem: rebuild TX state */
+	k_msgq_purge(&vw_tx_msgq);
+	k_sem_reset(&data->u.espi.vw_tx_sem);
+	k_sem_give(&data->u.espi.vw_tx_sem);
 	espi_reg_init(dev);
 	return 0;
 }
@@ -238,7 +252,7 @@ static void espi_reset_callback(const struct device *port,struct gpio_callback *
 {
 	struct espi_data *espi = CONTAINER_OF(cb,struct espi_data,reset_cb);
 	struct espi_lpc_ls_data *data = CONTAINER_OF(espi,struct espi_lpc_ls_data,u.espi);
-	espi_reset(data->dev);
+	espi_reset(data->dev, "gpio");
 }
 
 static int espi_reset_gpio_init(const struct device *dev)
@@ -462,7 +476,7 @@ static void ls_espi_isr(void *arg)
 		uint32_t mask,i;
 		volatile uint32_t *DN_VWIR_VAL = &reg->DN_VWIR_VAL0;
 		for(mask = ESPI_INTR_STT_DN_VWIR_P00_MASK, i = 0;
-			mask <= ESPI_INTR_STT_DN_VWIR_P07_MASK; mask <<= 1, ++i) 
+			mask <= ESPI_INTR_STT_DN_VWIR_P07_MASK; mask <<= 1, ++i)
 		{
 			if(mask&stt)
 			{
@@ -475,7 +489,7 @@ static void ls_espi_isr(void *arg)
 	if(stt&ESPI_INTR_STT_DN_REST_MASK)
 	{
 		reg->INTERRUPT_CLEAR = ESPI_INTR_STT_DN_REST_MASK;
-		espi_reset(dev);
+		espi_reset(dev, "dn_rest");
 	}
 }
 
