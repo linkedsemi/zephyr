@@ -16,9 +16,9 @@
 		};
     };
 
-    sram0: memory@500000{
+    sram0: memory@501000{
         compatible = "mmio-sram";
-        reg = <0x00500000 0x20000>;
+        reg = <0x00501000 0x1f000>;
     };
     sram1: memory@600000{
         compatible = "mmio-sram";
