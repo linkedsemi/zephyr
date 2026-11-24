@@ -504,7 +504,10 @@ static void vw_tx_thread(void *p1,void *p2,void *p3)
 	struct vw_tx_msg msg;
 	while(1)
 	{
-		k_msgq_get(&vw_tx_msgq,&msg,K_FOREVER);
+		/* k_msgq_purge() in espi_reset() wakes this reader with -ENOMSG, msg not filled */
+		if (k_msgq_get(&vw_tx_msgq, &msg, K_FOREVER) != 0) {
+			continue;
+		}
 		switch(msg.type) {
 		case ESPI_SEND_SCI_TYPE:
 			espi_vw_tx(msg.dev,1,6,ESPI_SYS_EVT_6_SCI_N_VLD|ESPI_SYS_EVT_6_SCI_N);
