@@ -55,6 +55,12 @@
         initiator = <1>;
         #mbox-cells = <5>;
 
+        /*
+         * The mbox children must be declared in strictly ascending order
+         * of their channel number (the first cell of mboxes). The driver
+         * lays out the shared FIFO regions in child declaration order, so
+         * both core images must list the same channels in the same order.
+         */
         mbox_consumer_qspi1: mbox-consumer_qspi1 {
             compatible = "vnd,mbox-consumer";
             mboxes = <&mbox 0 24 2 24 2>;
