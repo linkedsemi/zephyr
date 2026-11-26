@@ -172,12 +172,12 @@ static struct mbox_dt_spec otbn_deleg_server =
  *    not cover that, and running the handlers there ended in a kernel panic on
  *    the first delegated ECDSA signing request.
  */
-#if defined(CONFIG_MBEDTLS_LINKEDSEMI_OTBN_RSA_MBOX) && \
-	defined(CONFIG_MBEDTLS_RSA_LINKEDSEMI_OTBN_ALT)
+/* Both families now need the larger stack.  The ECDSA handlers call the
+ * mbedtls ALT, which runs the software scheme layer on top of the OTBN point
+ * operations (scalar arithmetic + safegcd inversion) instead of a single
+ * firmware call; the old ECDSA-only high-water mark of 908 B no longer
+ * bounds it.  Keep the same 3072 B used by the RSA path. */
 #define OTBN_DELEG_SERVER_STACK_SIZE 3072
-#else
-#define OTBN_DELEG_SERVER_STACK_SIZE 2048
-#endif
 #define OTBN_DELEG_SERVER_PRIORITY   K_PRIO_PREEMPT(2)
 
 /* Statically initialised so the thread below can block on it before
