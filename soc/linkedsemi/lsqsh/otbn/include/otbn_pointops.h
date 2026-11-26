@@ -80,6 +80,18 @@ int ls_otbn_pointops_base_mult(enum ls_otbn_pointops_curve curve,
 /**
  * @brief Compute R = P + Q.
  *
+ * Both inputs must be valid affine points on the curve.  There is no affine
+ * encoding for the point at infinity in this API: the all-zero point (0, 0)
+ * is NOT treated as the additive identity.  Hardware measurements on the
+ * P-256 and SM2 pointops firmware (2026-11-19) show:
+ *   - P == Q            -> correct 2P
+ *   - P == -Q           -> (0, 0) with success
+ *   - (0, 0) + (0, 0)   -> (0, 0) with success
+ *   - (0, 0) + P / P + (0, 0)
+ *                       -> an unrelated fixed point, still with success
+ * Callers that can encounter infinity must detect it themselves and must not
+ * pass (0, 0) as an operand (see point_add_safe() in otbn_ecc_scheme.c).
+ *
  * @param curve Curve identifier.
  * @param px    P.x, little-endian, field bytes long.
  * @param py    P.y, little-endian, field bytes long.
@@ -94,5 +106,38 @@ int ls_otbn_pointops_point_add(enum ls_otbn_pointops_curve curve,
                                const uint8_t *px, const uint8_t *py,
                                const uint8_t *qx, const uint8_t *qy,
                                uint8_t *rx, uint8_t *ry);
+
+
+/**
+ * @brief Compute R = a*P + b*Q (generic double-scalar multiplication).
+ *
+ * Runs the vendor mode-3 kernel of the point-operations firmware.  The
+ * scalars are treated as public data: the kernel is variable time (it
+ * depends on the scalar bit patterns) and must not be used with secret
+ * scalars.  Signing and key generation keep using the constant-time
+ * scalar/base multiplication entry points.
+ *
+ * P-521 is not supported by this entry point (-ENOTSUP).
+ *
+ * @param curve Curve identifier (P-256, P-384 or SM2).
+ * @param a     First scalar, little-endian, field bytes long, in [0, n-1].
+ * @param b     Second scalar, little-endian, field bytes long, in [0, n-1].
+ * @param px    P.x, little-endian, field bytes long.
+ * @param py    P.y, little-endian, field bytes long.
+ * @param qx    Q.x, little-endian, field bytes long.
+ * @param qy    Q.y, little-endian, field bytes long.
+ * @param rx    Output R.x, little-endian, field bytes long.
+ * @param ry    Output R.y, little-endian, field bytes long.
+ *
+ * @return 0 on success.  R = infinity is returned as (0, 0) with success.
+ *         -EINVAL for a bad argument, -ENOTSUP for P-521 or an unknown
+ *         curve, -EIO if the firmware reported a status/version mismatch,
+ *         a negative errno from the OTBN session/HAL otherwise.
+ */
+int ls_otbn_pointops_double_scalar(enum ls_otbn_pointops_curve curve,
+                                   const uint8_t *a, const uint8_t *b,
+                                   const uint8_t *px, const uint8_t *py,
+                                   const uint8_t *qx, const uint8_t *qy,
+                                   uint8_t *rx, uint8_t *ry);
 
 #endif /* _LS_OTBN_POINTOPS_H_ */
