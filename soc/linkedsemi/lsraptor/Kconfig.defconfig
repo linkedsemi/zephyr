@@ -31,8 +31,15 @@ config DCACHE_LINE_SIZE
 config CACHE
 	default y
 
+config CACHE_MANAGEMENT
+	default y
+
 config CACHE_LINKEDSEMI
 	default y
+
+choice CACHE_TYPE
+	default EXTERNAL_CACHE
+endchoice
 
 config USERSPACE
 	default n
@@ -50,5 +57,8 @@ config PMP_NO_NA4
 	default y
 
 config RISCV_SOC_HAS_ISR_STACKING
+	default y
+
+config COMPILER_SAVE_TEMPS
 	default y
 endif
