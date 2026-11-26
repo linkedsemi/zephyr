@@ -1,3 +1,4 @@
+#include "lsqsh_pinctrl_pfr_tpm.dtsi"
 
 &chosen {
     zephyr,flash = &flash_xip_partition;

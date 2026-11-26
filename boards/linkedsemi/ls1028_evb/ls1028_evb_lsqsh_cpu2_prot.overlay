@@ -1,3 +1,4 @@
+#include "lsqsh_pinctrl_pfr_tpm.dtsi"
 
 #define SRAM_SIZE         DT_SIZE_K(896)   /* 0x10000000 .. 0x100E0000 */
 #define PFR_TPM_SIZE      DT_SIZE_K(52)
