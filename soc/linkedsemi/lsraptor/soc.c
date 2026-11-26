@@ -42,3 +42,8 @@ void soc_interrupt_init(void)
 
 	__set_MTVT((uint32_t)0);
 }
+
+uint8_t mbox_initiator_is_peer_working(void)
+{
+	return 0;
+}

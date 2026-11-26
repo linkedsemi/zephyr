@@ -17,4 +17,6 @@
 #define IRQ_TYPE_LEVEL_HIGH   4
 #define IRQ_TYPE_LEVEL_LOW    8
 
+uint8_t mbox_initiator_is_peer_working(void);
+
 #endif /* _SOC_H_ */

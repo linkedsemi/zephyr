@@ -15,7 +15,7 @@ config RISCV_MCAUSE_EXCEPTION_MASK
 
 config SYS_CLOCK_HW_CYCLES_PER_SEC
 	default $(dt_node_int_prop_int,/cpus/cpu@0,clock-frequency)
-	
+
 config NUM_IRQS
 	default 240
 
@@ -28,12 +28,18 @@ config ICACHE_LINE_SIZE
 config DCACHE_LINE_SIZE
 	default 32
 
+config CACHE
+	default y
+
+config CACHE_LINKEDSEMI
+	default y
+
 config USERSPACE
 	default n
 
 config RISCV_PMP
 	default n
-	
+
 config PMP_SLOTS
 	default 16
 

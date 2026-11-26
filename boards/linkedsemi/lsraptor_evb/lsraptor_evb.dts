@@ -12,9 +12,9 @@
 		zephyr,console = &dwuart12;
 	};
 
-	mbox_memory: memory@00604000 {
+	mbox_memory: memory@602000 {
 		compatible = "zephyr,memory-region", "mmio-sram";
-		reg = <0x00604000 0x4000>;
+		reg = <0x00602000 0x1000>;
 		zephyr,memory-region = "MBOX";
 	};
 
