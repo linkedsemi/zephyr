@@ -46,7 +46,14 @@ extern const uint32_t g_ecc_sm2_dmem_size;
 #define P256_QX_OFFSET           (448)
 #define P256_QY_OFFSET           (480)
 #define P256_FIELD_BYTES         (32)
-#define P256_DMEM_TOTAL          (1120)
+#define P256_DS_B_OFFSET         (320)
+#define P256_DS_OK_OFFSET        (232)
+#define P256_DS_FW_OFFSET        (236)
+#define P256_DS_RX_OFFSET        (640)
+#define P256_DS_RY_OFFSET        (672)
+#define P256_DS_SCALAR_CELL      (64)
+#define P256_DS_COORD_CELL       (32)
+#define P256_DMEM_TOTAL          (1472)
 
 /* P-384 pointops firmware */
 #define P384_MODE_SCALAR_MULT    (1)
@@ -61,7 +68,14 @@ extern const uint32_t g_ecc_sm2_dmem_size;
 #define P384_RX_OFFSET           (736)
 #define P384_RY_OFFSET           (800)
 #define P384_FIELD_BYTES         (48)
-#define P384_DMEM_TOTAL          (1696)
+#define P384_DS_B_OFFSET         (416)
+#define P384_DS_OK_OFFSET        (328)
+#define P384_DS_FW_OFFSET        (332)
+#define P384_DS_RX_OFFSET        (736)
+#define P384_DS_RY_OFFSET        (800)
+#define P384_DS_SCALAR_CELL      (64)
+#define P384_DS_COORD_CELL       (64)
+#define P384_DMEM_TOTAL          (1888)
 
 /* SM2 pointops firmware — same DMEM layout as P-256, different curve params */
 #define SM2_MODE_OFFSET          (224)
@@ -71,7 +85,19 @@ extern const uint32_t g_ecc_sm2_dmem_size;
 #define SM2_QX_OFFSET            (448)
 #define SM2_QY_OFFSET            (480)
 #define SM2_FIELD_BYTES          (32)
-#define SM2_DMEM_TOTAL           (1088)
+#define SM2_DS_B_OFFSET          (320)
+#define SM2_DS_OK_OFFSET         (232)
+#define SM2_DS_FW_OFFSET         (236)
+#define SM2_DS_RX_OFFSET         (640)
+#define SM2_DS_RY_OFFSET         (672)
+#define SM2_DS_SCALAR_CELL       (64)
+#define SM2_DS_COORD_CELL        (32)
+#define SM2_DMEM_TOTAL           (1440)
+
+/* Generic double-scalar mode: R = a*P + b*Q (variable time, public scalars).
+ * Value 3 is unused by the single-operation modes (1/2/5). */
+#define POINTOPS_MODE_DOUBLE_SCALAR (3)
+#define POINTOPS_DS_FW_ID           (0x4F544253u)
 
 /* P-521 pointops firmware: atomic field/point operations only. Scalar
  * multiplication is built in software (Montgomery ladder) on top of these. */
@@ -119,6 +145,13 @@ struct pointops_curve_layout {
     uint32_t qy_off;     /* input Q.y (point add) */
     uint32_t rx_off;     /* result x */
     uint32_t ry_off;     /* result y */
+    uint32_t ds_b_off;   /* mode 3 second scalar */
+    uint32_t ds_ok_off;  /* mode 3 status */
+    uint32_t ds_fw_off;  /* mode 3 firmware id */
+    uint32_t ds_rx_off;  /* mode 3 result x */
+    uint32_t ds_ry_off;  /* mode 3 result y */
+    uint32_t ds_scalar_cell;
+    uint32_t ds_coord_cell;
     uint8_t field_bytes;
 };
 
@@ -137,6 +170,13 @@ static const struct pointops_curve_layout p256_layout = {
     .qy_off = P256_QY_OFFSET,
     .rx_off = P256_X_OFFSET,
     .ry_off = P256_Y_OFFSET,
+    .ds_b_off = P256_DS_B_OFFSET,
+    .ds_ok_off = P256_DS_OK_OFFSET,
+    .ds_fw_off = P256_DS_FW_OFFSET,
+    .ds_rx_off = P256_DS_RX_OFFSET,
+    .ds_ry_off = P256_DS_RY_OFFSET,
+    .ds_scalar_cell = P256_DS_SCALAR_CELL,
+    .ds_coord_cell = P256_DS_COORD_CELL,
     .field_bytes = P256_FIELD_BYTES,
 };
 
@@ -155,6 +195,13 @@ static const struct pointops_curve_layout p384_layout = {
     .qy_off = P384_QY_OFFSET,
     .rx_off = P384_RX_OFFSET,
     .ry_off = P384_RY_OFFSET,
+    .ds_b_off = P384_DS_B_OFFSET,
+    .ds_ok_off = P384_DS_OK_OFFSET,
+    .ds_fw_off = P384_DS_FW_OFFSET,
+    .ds_rx_off = P384_DS_RX_OFFSET,
+    .ds_ry_off = P384_DS_RY_OFFSET,
+    .ds_scalar_cell = P384_DS_SCALAR_CELL,
+    .ds_coord_cell = P384_DS_COORD_CELL,
     .field_bytes = P384_FIELD_BYTES,
 };
 
@@ -173,6 +220,13 @@ static const struct pointops_curve_layout sm2_layout = {
     .qy_off = SM2_QY_OFFSET,
     .rx_off = SM2_X_OFFSET,
     .ry_off = SM2_Y_OFFSET,
+    .ds_b_off = SM2_DS_B_OFFSET,
+    .ds_ok_off = SM2_DS_OK_OFFSET,
+    .ds_fw_off = SM2_DS_FW_OFFSET,
+    .ds_rx_off = SM2_DS_RX_OFFSET,
+    .ds_ry_off = SM2_DS_RY_OFFSET,
+    .ds_scalar_cell = SM2_DS_SCALAR_CELL,
+    .ds_coord_cell = SM2_DS_COORD_CELL,
     .field_bytes = SM2_FIELD_BYTES,
 };
 
@@ -948,4 +1002,113 @@ int ls_otbn_pointops_point_add(enum ls_otbn_pointops_curve curve,
         .px = px, .py = py, .qx = qx, .qy = qy, .rx = rx, .ry = ry,
     };
     return pointops_session_run(c->fw_id, curve_point_add, &args);
+}
+
+/* Zero-pad a scalar/coordinate into its fixed DMEM cell. */
+static int dsm_write_cell(uint32_t off, const uint8_t *le, uint32_t valid,
+                          uint32_t cell)
+{
+    uint8_t buf[64] = {0};
+
+    if (valid > cell || cell > sizeof(buf)) {
+        return -EINVAL;
+    }
+    memcpy(buf, le, valid);
+    return ls_otbn_dmem_write(off, (const uint32_t *)buf, cell);
+}
+
+static int dsm_read_cell(uint32_t off, uint8_t *le, uint32_t valid,
+                         uint32_t cell)
+{
+    uint8_t buf[64];
+    int err;
+
+    if (valid > cell || cell > sizeof(buf)) {
+        return -EINVAL;
+    }
+    err = ls_otbn_dmem_read(off, (uint32_t *)buf, cell);
+    if (err == 0) {
+        memcpy(le, buf, valid);
+    }
+    return err;
+}
+
+int ls_otbn_pointops_double_scalar(enum ls_otbn_pointops_curve curve,
+                                   const uint8_t *a, const uint8_t *b,
+                                   const uint8_t *px, const uint8_t *py,
+                                   const uint8_t *qx, const uint8_t *qy,
+                                   uint8_t *rx, uint8_t *ry)
+{
+    const struct pointops_curve_layout *c;
+    uint32_t ok = 0, fw = 0;
+    int err, rel;
+
+    if (a == NULL || b == NULL || px == NULL || py == NULL ||
+        qx == NULL || qy == NULL || rx == NULL || ry == NULL) {
+        return -EINVAL;
+    }
+
+    c = pointops_get_layout(curve);
+    if (c == NULL) {
+        return -ENOTSUP;
+    }
+
+    err = ls_otbn_session_acquire(c->fw_id, POINTOPS_SESSION_TIMEOUT_S);
+    if (err != 0) {
+        return err;
+    }
+
+    err = pointops_load_firmware(c);
+    if (err == 0) {
+        err = pointops_reset_dmem(c);
+    }
+    if (err == 0) {
+        err = dsm_write_cell(c->d_off, a, c->field_bytes, c->ds_scalar_cell);
+    }
+    if (err == 0) {
+        err = dsm_write_cell(c->ds_b_off, b, c->field_bytes,
+                             c->ds_scalar_cell);
+    }
+    if (err == 0) {
+        err = dsm_write_cell(c->px_off, px, c->field_bytes, c->ds_coord_cell);
+    }
+    if (err == 0) {
+        err = dsm_write_cell(c->py_off, py, c->field_bytes, c->ds_coord_cell);
+    }
+    if (err == 0) {
+        err = dsm_write_cell(c->qx_off, qx, c->field_bytes, c->ds_coord_cell);
+    }
+    if (err == 0) {
+        err = dsm_write_cell(c->qy_off, qy, c->field_bytes, c->ds_coord_cell);
+    }
+    if (err == 0) {
+        err = pointops_run_mode(c->mode_off, POINTOPS_MODE_DOUBLE_SCALAR);
+    }
+    if (err == 0) {
+        err = ls_otbn_dmem_read(c->ds_ok_off, &ok, sizeof(ok));
+    }
+    if (err == 0) {
+        err = ls_otbn_dmem_read(c->ds_fw_off, &fw, sizeof(fw));
+    }
+    if (err == 0 && (ok != 1u || fw != POINTOPS_DS_FW_ID)) {
+        LOG_ERR("OTBN double-scalar status ok=%u fw=0x%x", ok, fw);
+        err = -EIO;
+    }
+    if (err == 0) {
+        err = dsm_read_cell(c->ds_rx_off, rx, c->field_bytes,
+                            c->ds_coord_cell);
+    }
+    if (err == 0) {
+        err = dsm_read_cell(c->ds_ry_off, ry, c->field_bytes,
+                            c->ds_coord_cell);
+    }
+
+    rel = ls_otbn_session_release();
+    if (rel != 0) {
+        LOG_ERR("%s: session release failed (%d)", __func__, rel);
+        if (err == 0) {
+            err = rel;
+        }
+    }
+    return err;
 }
