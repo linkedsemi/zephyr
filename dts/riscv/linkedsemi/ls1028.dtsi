@@ -1,0 +1,75 @@
+/*
+ * Copyright (c) 2026 linkedsemi
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * LS1028  SoC device tree.
+ *
+ * LS1028 User_manual_20261010_V1.1
+ * "no_use" in page 100/1139
+ *
+ */
+
+#include <riscv/linkedsemi/lsqsh.dtsi>
+/* Pin control for non-PFR peripherals. */
+#include <riscv/linkedsemi/ls1028_pinctrl.dtsi>
+
+/* UART: only UART1 (APB), UART3 and UART5 (16550) are implemented. */
+/delete-node/ &uart2;   /* 0x40087400 no_use */
+/delete-node/ &uart4;   /* 0x40087c00 no_use */
+/delete-node/ &uart6;   /* 0x40088400 no_use */
+/delete-node/ &uart7;   /* 0x40088800 no_use */
+/delete-node/ &uart8;   /* 0x40088c00 no_use */
+/delete-node/ &uart9;   /* 0x40089000 no_use */
+/delete-node/ &uart10;  /* 0x40089400 no_use */
+/delete-node/ &uart11;  /* 0x40089800 no_use */
+/delete-node/ &uart12;  /* 0x40089c00 no_use */
+
+/*
+ * I2C: 11 controllers.  i2c1..i2c7 and i2c11..i2c14 exist,
+ * i2c8/9/10/15/16 fall into no_use windows.
+ */
+/delete-node/ &i2c8;    /* 0x40084c00 no_use */
+/delete-node/ &i2c9;    /* 0x40085000 no_use */
+/delete-node/ &i2c10;   /* 0x40085400 no_use */
+/delete-node/ &i2c15;   /* 0x40086800 no_use */
+/delete-node/ &i2c16;   /* 0x40086c00 no_use */
+/delete-node/ &smbus8;  /*&i2c8*/
+/delete-node/ &smbus9;  /*&i2c9*/
+/delete-node/ &smbus10; /*&i2c10*/
+/delete-node/ &smbus15; /*&i2c15*/
+/delete-node/ &smbus16; /*&i2c16*/
+
+/* I3C: 11 controllers.  i3c8/9/10 fall into no_use windows. */
+/delete-node/ &i3c8;    /* 0x40094c00 no_use */
+/delete-node/ &i3c9;    /* 0x40095000 no_use */
+/delete-node/ &i3c10;   /* 0x40095400 no_use */
+
+/* Only ETH1 is implemented; 0x40066000 is no_use. */
+/delete-node/ &mdio2;
+
+/* Not implemented on LS1028. */
+/delete-node/ &pwm;       /* 0x40082000 no_use */
+/delete-node/ &cap;       /* 0x40082400 no_use */
+/delete-node/ &peci1;     /* 0x4008d800 no_use */
+/delete-node/ &peci2;     /* 0x4008dc00 no_use */
+/delete-node/ &sdhci2;    /* 0x4004a000 no_use */
+/delete-node/ &jtag2;     /* 0x40092400 no_use */
+/delete-node/ &jtag3;     /* 0x40092800 no_use */
+/delete-node/ &sgpiom2;   /* 0x40097400 no_use */
+
+/*
+ * eSPI/LPC/virtual-UART/PCC/MMBI : 0x40044000-0x40048fff is
+ * no_use.
+ * Note that host_vuart1 shares 0x40087800 with the
+ * real UART3, so it must not stay enabled either.
+ */
+/delete-node/ &host_bmc_container_espi1;
+/delete-node/ &host_bmc_container_vuart1;
+/delete-node/ &host_bmc_container_pcc1;
+/delete-node/ &host_bmc_container_mmbi1;
+/delete-node/ &espi2;
+/delete-node/ &lpc1;
+/delete-node/ &lpc2;
+/delete-node/ &ipmi_kcs;
+
