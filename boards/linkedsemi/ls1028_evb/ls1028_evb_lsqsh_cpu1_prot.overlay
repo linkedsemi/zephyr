@@ -1,0 +1,93 @@
+#include "lsqsh_pinctrl_pfr_tpm.dtsi"
+
+&chosen {
+    zephyr,flash = &flash_xip_partition;
+    zephyr,flash-controller = &qspi1;
+    zephyr,sram = &sram;
+};
+
+/* Replace the LSQSH EVB SRAM split with the customer 248 KB region. */
+/delete-node/ &sram_ro;
+/delete-node/ &sram;
+/delete-node/ &share_memory;
+/delete-node/ &mbox_memory;
+
+&soc {
+    sram: memory@10102000 {
+        compatible = "mmio-sram";
+        reg = <0x10102000 0x3e000>;
+    };
+
+    share_memory: memory@100fc000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100fc000 DT_SIZE_K(4)>;
+        zephyr,memory-region = "SHMEM";
+    };
+
+    mbox_memory: memory@100fd000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100fd000 DT_SIZE_K(4)>;
+        zephyr,memory-region = "MBOX";
+    };
+
+    /*
+     * CPU1 XIP window inside a_sec (0x0-0xc0000).
+     * The ordinary bootram stub hardcodes IMAGE_OFFSET 0x10000 and jumps to
+     * FLASH_BASE + 0x10000 + 0x100, so the app must be linked at 0x8010100.
+     */
+    flash_xip_partition: flash@8010100 {
+        compatible = "soc-nv-flash";
+        reg = <0x8010100 0x9e000>;
+        erase-block-size = <4096>;
+        write-block-size = <4>;
+    };
+};
+
+&qspi1 {
+    flash1_partitions: partitions {
+        compatible = "fixed-partitions";
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        /* BL2 + boot metadata + TPM NV1 + TPM APP(A) */
+        a_sec_partition: partition@0 {
+            label = "a_sec";
+            reg = <0x0 DT_SIZE_K(768)>;
+            attr = <0>;
+        };
+        /* devlog 256 KB */
+        devlog_partition: partition@c0000 {
+            label = "devlog";
+            reg = <0xc0000 DT_SIZE_K(256)>;
+            attr = <(PMP_R | PMP_W)>;
+        };
+        /* BL2(B) + reserved + TPM NV2 + TPM APP(B) */
+        b_sec_partition: partition@100000 {
+            label = "b_sec";
+            reg = <0x100000 DT_SIZE_K(768)>;
+            attr = <0>;
+        };
+        /* CPU2 A slot */
+        a_app_image_partition: partition@1c0000 {
+            label = "a_app_image";
+            reg = <0x1c0000 DT_SIZE_K(752)>;
+            attr = <(PMP_R | PMP_W)>;
+        };
+        /* CPU2 B slot */
+        b_app_image_partition: partition@27c000 {
+            label = "b_app_image";
+            reg = <0x27c000 DT_SIZE_K(752)>;
+            attr = <(PMP_R | PMP_W)>;
+        };
+        /* CertChain + FRU + KV + update bin */
+        app_data_partition: partition@338000 {
+            label = "app_data";
+            reg = <0x338000 DT_SIZE_K(800)>;
+            attr = <(PMP_R | PMP_W)>;
+        };
+    };
+};
+
+&psram {
+    status = "okay";
+};
