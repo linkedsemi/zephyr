@@ -38,6 +38,7 @@ LOG_MODULE_REGISTER(spi_dw);
 
 #include <zephyr/drivers/spi_nor.h>
 #include <zephyr/drivers/spi.h>
+#include <zephyr/drivers/spi_dw_api.h>
 #include "spi_rtio.h"
 #include <zephyr/irq.h>
 #include <zephyr/drivers/dma.h>
@@ -124,7 +125,7 @@ int spi_timing_calibration(const struct device *dev,
 	const struct spi_dw_config *info = dev->config;
 	struct spi_dw_data *data = dev->data;
 	struct spi_context *ctx = &data->ctx;
-	uint32_t cs = ctx->config->slave;
+	uint32_t cs = ctx->config->peripheral;
 	enum jesd216_mode_type jedec_mode = calib_jedec_mode(op_info);
 	uint8_t ref_id[SPI_NOR_MAX_ID_LEN];
 	uint8_t read_id[SPI_NOR_MAX_ID_LEN];
@@ -294,9 +295,8 @@ out:
 	if (!spi_dw_is_peripheral(spi)) {
 		if (spi_cs_is_gpio(ctx->config)) {
 			spi_context_cs_control(ctx, false);
-		} else {
-			write_ser(dev, 0);
 		}
+		write_ser(dev, 0);
 	}
 
 	LOG_DBG("SPI transaction completed %s error",
@@ -692,12 +692,11 @@ static int transceive(const struct device *dev,
 	write_imr(dev, reg_data);
 
 	if (!spi_dw_is_peripheral(spi)) {
-		/* if cs is not defined as gpio, use hw cs */
+		/* GPIO CS still needs SER, or the controller never shifts. */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-		} else {
-			write_ser(dev, BIT(config->peripheral));
 		}
+		write_ser(dev, BIT(config->peripheral));
 	}
 
 	LOG_DBG("Enabling controller");
@@ -781,7 +780,7 @@ static int transceive_read(const struct device *dev,
 #endif /* CONFIG_PM_DEVICE */
 
 	/* Configure */
-	ret = spi_dw_configure_support_all(dev, spi, config);
+	ret = spi_dw_configure(dev, spi, config);
 	if (ret) {
 		goto out;
 	}
@@ -903,9 +902,9 @@ static int transceive_read(const struct device *dev,
 		/* if cs is not defined as gpio, use hw cs */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		} else {
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		}
 	}
 
@@ -1036,7 +1035,7 @@ static int transceive_write_opcode_addr(const struct device *dev,
 
 
 	/* Configure */
-	ret = spi_dw_configure_support_all(dev, spi, &config_quad);
+	ret = spi_dw_configure(dev, spi, &config_quad);
 	if (ret) {
 		goto out;
 	}
@@ -1071,9 +1070,9 @@ static int transceive_write_opcode_addr(const struct device *dev,
 		/* if cs is not defined as gpio, use hw cs */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		} else {
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		}
 	}
 
@@ -1123,7 +1122,7 @@ static int transceive_write(const struct device *dev,
 #endif /* CONFIG_PM_DEVICE */
 
 	/* Configure */
-	ret = spi_dw_configure_support_all(dev, spi, config);
+	ret = spi_dw_configure(dev, spi, config);
 	if (ret) {
 		goto out;
 	}
@@ -1215,9 +1214,9 @@ static int transceive_write(const struct device *dev,
 		/* if cs is not defined as gpio, use hw cs */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		} else {
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		}
 	}
 	/* Wait DMA finish */
@@ -2308,6 +2307,7 @@ COND_CODE_1(IS_EQ(DT_NUM_IRQS(DT_DRV_INST(inst)), 1),              \
 		.timing_calibration_clock_frequency = DT_INST_PROP_OR(inst, timing_calibration_clock_frequency, 10000000), \
 		.timing_calibration_disabled = DT_INST_PROP_OR(inst, timing_calibration_disabled, false),           \
 		IF_ENABLED(CONFIG_PINCTRL, (.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(inst),)) \
+		IF_ENABLED(DT_HAS_CLOCKS(inst), (.ccfg = LS_DT_CLK_CFG_ITEM(inst),)) \
 		COND_CODE_1(DT_INST_PROP(inst, aux_reg),                                    \
 			(.read_func = aux_reg_read,                                         \
 			.write_func = aux_reg_write,                                        \
