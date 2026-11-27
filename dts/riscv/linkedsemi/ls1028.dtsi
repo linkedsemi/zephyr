@@ -12,7 +12,7 @@
 
 #include <riscv/linkedsemi/lsqsh.dtsi>
 /* Pin control for non-PFR peripherals. */
-#include <riscv/linkedsemi/ls1028_evb_pinctrl.dtsi>
+#include <riscv/linkedsemi/ls1028_pinctrl.dtsi>
 
 /* UART: only UART1 (APB), UART3 and UART5 (16550) are implemented. */
 /delete-node/ &uart2;   /* 0x40087400 no_use */
