@@ -84,7 +84,6 @@ struct spi_dw_config {
 	size_t timing_calibration_delay_arr_size;
 	uint32_t timing_calibration_clock_frequency;
 	bool timing_calibration_disabled;
-	IF_ENABLED(CONFIG_PINCTRL, (const struct pinctrl_dev_config *pcfg;))
 	IF_ENABLED(CONFIG_CLOCK_CONTROL, (struct ls_clk_cfg ccfg;))
 	IF_ENABLED(CONFIG_RESET, (struct reset_dt_spec reset;))
 };
@@ -399,13 +398,11 @@ DEFINE_MM_REG_READ(rxflr, DW_SPI_REG_RXFLR, 32)
 #ifdef CONFIG_SPI_DW_ACCESS_WORD_ONLY
 DEFINE_MM_REG_WRITE(baudr, DW_SPI_REG_BAUDR, 32)
 DEFINE_MM_REG_WRITE(imr, DW_SPI_REG_IMR, 32)
-DEFINE_MM_REG_WRITE(rx_sample_dly, DW_SPI_REG_RX_SAMPLE_DLY, 32)
 DEFINE_MM_REG_READ(imr, DW_SPI_REG_IMR, 32)
 DEFINE_MM_REG_READ(isr, DW_SPI_REG_ISR, 32)
 #else
 DEFINE_MM_REG_WRITE(baudr, DW_SPI_REG_BAUDR, 16)
 DEFINE_MM_REG_WRITE(imr, DW_SPI_REG_IMR, 8)
-DEFINE_MM_REG_WRITE(rx_sample_dly, DW_SPI_REG_RX_SAMPLE_DLY, 8)
 DEFINE_MM_REG_READ(imr, DW_SPI_REG_IMR, 8)
 DEFINE_MM_REG_READ(isr, DW_SPI_REG_ISR, 8)
 #endif
