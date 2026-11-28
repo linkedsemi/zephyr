@@ -77,5 +77,4 @@ zephyr_library_sources_ifdef(CONFIG_ETH_XILINX_AXI_ETHERNET_LITE eth_xilinx_axi_
 zephyr_library_sources_ifdef(CONFIG_ETH_XLNX_GEM eth_xlnx_gem.c)
 zephyr_library_sources_ifdef(CONFIG_ETH_XMC4XXX eth_xmc4xxx.c)
 zephyr_library_sources_ifdef(CONFIG_SLIP_TAP eth_slip_tap.c)
-zephyr_library_sources_ifdef(CONFIG_ETH_DWMAC_LINKEDSEMI eth_dwmac_linkedsemi.c)
 # zephyr-keep-sorted-stop
