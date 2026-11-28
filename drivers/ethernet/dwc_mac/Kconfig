@@ -142,6 +142,20 @@ config ETH_ROCKCHIP_DWC_ETHER_QOS
 	help
 	  This enables the Synopsys DesignWare MAC driver on Rockchip RK3588.
 
+config ETH_LINKEDSEMI_DWC_ETHER_QOS
+	bool "Driver for DWC Ethernet QoS-based Linkedsemi LS1020"
+	depends on SOC_LSQSH
+	depends on DT_HAS_LINKEDSEMI_ETHERNET_ENABLED
+	select ETH_DWC_ETHER_QOS_CORE
+	select CLOCK_CONTROL
+	select PINCTRL
+	select RESET
+	select NOCACHE_MEMORY if ARCH_HAS_NOCACHE_MEMORY_SUPPORT
+	default y
+	help
+	  This enables the Synopsys DesignWare MAC driver on Linkedsemi
+	  LS1020 SoCs (LSQSH family).
+
 config ETH_DWMAC_MMU
 	bool "Synopsys DesignWare MAC driver for MMU based platforms"
 	depends on MMU
@@ -181,7 +195,6 @@ config DWMAC_NB_TX_DESCS
 config DWMAC_NB_RX_DESCS
 	int "Number of entries in the receive descriptor ring"
 	default 16
-	range 4 128
 	help
 	  Received packets are spread across the required number of fragment
 	  buffers. Each RX fragment has a size of CONFIG_NET_BUF_DATA_SIZE.
