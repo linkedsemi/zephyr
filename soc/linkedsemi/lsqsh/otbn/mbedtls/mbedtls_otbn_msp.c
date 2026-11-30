@@ -9,15 +9,8 @@
 #include "reg_sysc_sec_cpu.h"
 #include "ls_otbn_config.h"
 
-/* Single REGISTER for all mbedtls OTBN alt sources (rsa_alt/ecdsa_alt/mbox). */
+/* Single REGISTER for all mbedtls OTBN alt sources (rsa_alt/ecdsa_alt/mbox).
+ * The old mbedtls_ls_otbn_operation_init() wrapper had no callers: every port
+ * acquires the session through ls_otbn_session_acquire_default(), which is
+ * also what the non-mbedtls ports use. */
 LOG_MODULE_REGISTER(mbedtls_otbn, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
-
-int mbedtls_ls_otbn_operation_init(otbn_firmware_t firmware_id)
-{
-    int err;
-    err = ls_otbn_session_acquire(firmware_id, 10);
-    if (err) {
-        return err;
-    }
-    return err;
-}
