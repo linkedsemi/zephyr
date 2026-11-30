@@ -1180,46 +1180,48 @@
             status = "disabled";
         };
 
-        mdio1: mdio@40064000 {
-            compatible = "snps,dwmac-mdio";
+        eth1: ethernet@40064000 {
+            compatible = "linkedsemi,ethernet", "snps,dwmac";
             reg = <0x40064000 0x2000>;
+            interrupts = <ETH1_IRQN 3>;
             clock-frequency = <PBUS0123_CLOCK>;
+            /* MAC CSR clock is 300 MHz here, MDC = CSR / 124 = 2.42 MHz,
+             * the divider index has to match the mdio clock-frequency below
+             * (the driver uses this value and ignores clock-frequency).
+             */
+            snps,clk-csr = <5>;
             clocks = <ETH1_CLOCK>;
             resets = <ETH1_RESET>;
-            #address-cells = <1>;
-            #size-cells = <0>;
             status = "disabled";
 
-            eth1: ethernet@40064000 {
-                compatible = "linkedsemi,ethernet", "snps,designware-ethernet";
-                reg = <0x40064000 0x2000>;
-                interrupts = <ETH1_IRQN 3>;
-                clock-frequency = <PBUS0123_CLOCK>;
-                clocks = <ETH1_CLOCK>;
-                resets = <ETH1_RESET>;
-                mdio-handle = <&mdio1>;
+            mdio1: mdio {
+                compatible = "snps,dwmac-mdio";
+                clock-frequency = <2500000>;
+                #address-cells = <1>;
+                #size-cells = <0>;
                 status = "disabled";
             };
         };
 
-        mdio2: mdio@40066000 {
-            compatible = "snps,dwmac-mdio";
+        eth2: ethernet@40066000 {
+            compatible = "linkedsemi,ethernet", "snps,dwmac";
             reg = <0x40066000 0x2000>;
+            interrupts = <ETH2_IRQN 3>;
             clock-frequency = <PBUS0123_CLOCK>;
+            /* MAC CSR clock is 300 MHz here, MDC = CSR / 124 = 2.42 MHz,
+             * the divider index has to match the mdio clock-frequency below
+             * (the driver uses this value and ignores clock-frequency).
+             */
+            snps,clk-csr = <5>;
             clocks = <ETH2_CLOCK>;
             resets = <ETH2_RESET>;
-            #address-cells = <1>;
-            #size-cells = <0>;
             status = "disabled";
 
-            eth2: ethernet@40066000 {
-                compatible = "linkedsemi,ethernet", "snps,designware-ethernet";
-                reg = <0x40066000 0x2000>;
-                interrupts = <ETH2_IRQN 3>;
-                clock-frequency = <PBUS0123_CLOCK>;
-                clocks = <ETH2_CLOCK>;
-                resets = <ETH2_RESET>;
-                mdio-handle = <&mdio2>;
+            mdio2: mdio {
+                compatible = "snps,dwmac-mdio";
+                clock-frequency = <2500000>;
+                #address-cells = <1>;
+                #size-cells = <0>;
                 status = "disabled";
             };
         };
