@@ -62,9 +62,6 @@ struct spi_dw_config {
 	uint16_t fifo_depth;
 	bool serial_target;
 	uint8_t max_xfer_size;
-#ifdef CONFIG_PINCTRL
-	const struct pinctrl_dev_config *pcfg;
-#endif
 	spi_dw_read_t read_func;
 	spi_dw_write_t write_func;
 	spi_dw_set_bit_t set_bit_func;
@@ -80,6 +77,7 @@ struct spi_dw_config {
 	size_t timing_calibration_delay_arr_size;
 	uint32_t timing_calibration_clock_frequency;
 	bool timing_calibration_disabled;
+	IF_ENABLED(CONFIG_PINCTRL, (const struct pinctrl_dev_config *pcfg;))
 	IF_ENABLED(CONFIG_CLOCK_CONTROL, (struct ls_clk_cfg ccfg;))
 	IF_ENABLED(CONFIG_RESET, (struct reset_dt_spec reset;))
 };
