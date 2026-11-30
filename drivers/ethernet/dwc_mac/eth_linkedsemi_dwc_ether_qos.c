@@ -31,8 +31,7 @@ LOG_MODULE_REGISTER(dwmac_ls, CONFIG_ETHERNET_LOG_LEVEL);
 BUILD_ASSERT(IS_ENABLED(CONFIG_NOCACHE_MEMORY),
          "DWMAC requires CONFIG_NOCACHE_MEMORY for the DMA descriptors");
 
-#define ETH_LS_DESC_ALIGN \
-    COND_CODE_1(CONFIG_DCACHE, (CONFIG_DCACHE_LINE_SIZE), (4))
+#define ETH_LS_DESC_ALIGN 4
 
 struct eth_ls_config {
     struct dwmac_config dwmac;
