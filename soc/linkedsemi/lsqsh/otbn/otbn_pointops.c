@@ -119,9 +119,7 @@ extern const uint32_t g_ecc_sm2_dmem_size;
  * scratch space all start clean. */
 #define OTBN_DMEM_CAPACITY       (3072)
 
-/* Session acquire timeout. Point operations complete in milliseconds;
- * 10 s matches the mbedtls ECDSA integration. */
-#define POINTOPS_SESSION_TIMEOUT_S (10)
+/* Session wait follows the single OTBN request timeout knob (ms -> s). */
 
 /* ========================================================================== */
 /* Shared helpers                                                             */
@@ -324,7 +322,7 @@ static int pointops_session_run(otbn_firmware_t fw_id,
         return -EINVAL;
     }
 
-    err = ls_otbn_session_acquire(fw_id, POINTOPS_SESSION_TIMEOUT_S);
+    err = ls_otbn_session_acquire_default(fw_id);
     if (err != 0) {
         return err;
     }
@@ -826,8 +824,7 @@ static int p521_reset_dmem(void)
 /* Run a P-521 operation inside an exclusive session. */
 static int p521_session_run(int (*op)(void *arg), void *arg)
 {
-    int err = ls_otbn_session_acquire(OTBN_FIRMWARE_ECC_P521_POINTOPS,
-                                      POINTOPS_SESSION_TIMEOUT_S);
+    int err = ls_otbn_session_acquire_default(OTBN_FIRMWARE_ECC_P521_POINTOPS);
     if (err != 0) {
         return err;
     }
@@ -1053,7 +1050,7 @@ int ls_otbn_pointops_double_scalar(enum ls_otbn_pointops_curve curve,
         return -ENOTSUP;
     }
 
-    err = ls_otbn_session_acquire(c->fw_id, POINTOPS_SESSION_TIMEOUT_S);
+    err = ls_otbn_session_acquire_default(c->fw_id);
     if (err != 0) {
         return err;
     }
