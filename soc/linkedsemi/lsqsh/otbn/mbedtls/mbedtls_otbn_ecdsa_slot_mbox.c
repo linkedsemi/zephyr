@@ -24,6 +24,7 @@
 #include "mbedtls/platform_util.h"
 
 #include "otbn_delegation.h"
+#include "ls_otbn_config.h"
 #include "mbedtls_otbn_ecdsa_slot_mbox.h"
 #include "ls_otbn_err_mbedtls.h"
 
@@ -31,7 +32,8 @@
 
 /* ECDSA is one round trip of a few ms; keep the same bound as the other
  * ECDSA family entry points (mbedtls_otbn_ecdsa_mbox.c). */
-#define OTBN_DELEG_TIMEOUT_ECDSA_MS 1000
+/* One knob for every OTBN request that crosses a core/driver boundary. */
+#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
 
 /* Occupancy marker in the descriptor's tail. The whole table is cleared at
  * init and unregister zeroes the descriptor, so 0 means "never written";
