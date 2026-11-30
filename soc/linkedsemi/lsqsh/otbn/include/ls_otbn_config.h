@@ -4,6 +4,20 @@
 #include <string.h>
 #include <stdbool.h>
 #include <stdint.h>
+
+/*
+ * Single source of truth for OTBN request timeouts. Kconfig is authoritative;
+ * the fallback only covers builds that do not pass CONFIG_* through (e.g. a
+ * bare library build), so the value cannot drift per translation unit.
+ */
+#ifdef CONFIG_LS_OTBN_REQUEST_TIMEOUT_MS
+#define LS_OTBN_REQUEST_TIMEOUT_MS CONFIG_LS_OTBN_REQUEST_TIMEOUT_MS
+#else
+#define LS_OTBN_REQUEST_TIMEOUT_MS 120000
+#endif
+
+/* Seconds, for ls_otbn_session_acquire() (floor division by design). */
+#define LS_OTBN_SESSION_TIMEOUT_S (LS_OTBN_REQUEST_TIMEOUT_MS / 1000)
 /**
  * @file ls_otbn_config.h
  * @brief LinkedSemi OTBN RTOS abstraction layer API.
@@ -142,6 +156,14 @@ int ls_otbn_module_deinit(void);
  *         thread or by the same thread, or if the timeout expires.
  */
 int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout);
+
+/**
+ * @brief Acquire the OTBN session with the platform default timeout.
+ *
+ * Uses CONFIG_LS_OTBN_REQUEST_TIMEOUT_MS (the same knob as the delegation
+ * proxy calls) so library and SoC callers cannot drift apart.
+ */
+int ls_otbn_session_acquire_default(otbn_firmware_t firmware_id);
 
 /**
  * @brief Check whether the current thread holds the OTBN session.
