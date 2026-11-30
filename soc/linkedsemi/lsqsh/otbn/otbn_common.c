@@ -338,6 +338,13 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
     return 0;
 }
 
+/* Single entry point for library/SoC callers: uses the one request-timeout
+ * knob so the proxy call and the local session wait cannot drift apart. */
+int ls_otbn_session_acquire_default(otbn_firmware_t firmware_id)
+{
+    return ls_otbn_session_acquire(firmware_id, LS_OTBN_SESSION_TIMEOUT_S);
+}
+
 int ls_otbn_session_release(void)
 {
     LOG_DBG("%s", __func__);
