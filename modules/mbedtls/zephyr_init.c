@@ -49,11 +49,16 @@ void mbedtls_zephyr_threading_init(void);
 static int _mbedtls_init(void)
 {
 
-	init_heap();
-
 #if defined(MBEDTLS_THREADING_ALT)
-    mbedtls_zephyr_threading_init();
+	/*
+	 * Install the Zephyr mutex backend before the heap is initialized:
+	 * mbedtls_memory_buffer_alloc_init() calls mbedtls_mutex_init() on
+	 * heap.mutex, so the real backend must be in place first.
+	 */
+	mbedtls_zephyr_threading_init();
 #endif
+
+	init_heap();
 
 #if defined(CONFIG_MBEDTLS_DEBUG_LEVEL)
 	mbedtls_debug_set_threshold(CONFIG_MBEDTLS_DEBUG_LEVEL);
