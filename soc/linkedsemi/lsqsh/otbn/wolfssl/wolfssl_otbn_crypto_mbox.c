@@ -38,11 +38,13 @@
 #include <wolfssl/wolfcrypt/port/linkedsemi/ls-rsa.h>
 
 #include "otbn_delegation.h"
+#include "ls_otbn_config.h"
 
 /* ECDSA is one round trip of a few ms; RSA modexp is orders of magnitude
  * slower. The bus takes the bound per call, so each op passes its own. */
-#define OTBN_DELEG_TIMEOUT_ECDSA_MS 1000
-#define OTBN_DELEG_TIMEOUT_RSA_MS   10000
+/* One knob for every OTBN request that crosses a core/driver boundary. */
+#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
+#define OTBN_DELEG_TIMEOUT_RSA_MS   LS_OTBN_REQUEST_TIMEOUT_MS
 
 /* The curves the wolfssl OTBN firmware implements (get_otbn_fireware_id()). */
 static bool wolfssl_curve_supported(uint32_t curve)
