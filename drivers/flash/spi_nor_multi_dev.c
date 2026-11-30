@@ -2834,9 +2834,16 @@ int spi_nor_re_init(const struct device *dev)
  */
 static int spi_nor_init(const struct device *dev)
 {
-	if (IS_ENABLED(CONFIG_MULTITHREADING)) {
-		struct spi_nor_data *const driver_data = dev->data;
+	struct spi_nor_data *const driver_data = dev->data;
 
+	(void)driver_data;
+
+#if defined(CONFIG_SPI_NOR_CS_WAIT_DELAY)
+	/*Zephyr 4.5 new*/
+	driver_data->spi.config.cs.delay = CONFIG_SPI_NOR_CS_WAIT_DELAY;
+#endif
+
+	if (IS_ENABLED(CONFIG_MULTITHREADING)) {
 		k_sem_init(&driver_data->sem, 1, K_SEM_MAX_LIMIT);
 	}
 
@@ -3014,7 +3021,7 @@ static DEVICE_API(flash, spi_nor_api) = {
 	LOCK_DEFINE(idx)							\
 	GENERATE_CONFIG_STRUCT(idx)						\
 	static struct spi_nor_data spi_nor_##idx##_data = {	\
-		.spi = SPI_DT_SPEC_INST_GET(idx, SPI_WORD_SET(8), CONFIG_SPI_NOR_CS_WAIT_DELAY),\
+		.spi = SPI_DT_SPEC_INST_GET(idx, SPI_WORD_SET(8)),\
 		.flash_nor_parameter = {	\
 			.write_block_size = DT_INST_PROP_OR(idx, write_block_size, 0x1000),	\
 			.erase_value = 0xff,	\

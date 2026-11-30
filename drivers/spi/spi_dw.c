@@ -38,6 +38,7 @@ LOG_MODULE_REGISTER(spi_dw);
 
 #include <zephyr/drivers/spi_nor.h>
 #include <zephyr/drivers/spi.h>
+#include <zephyr/drivers/spi_dw_api.h>
 #include "spi_rtio.h"
 #include <zephyr/irq.h>
 #include <zephyr/drivers/dma.h>
@@ -124,7 +125,7 @@ int spi_timing_calibration(const struct device *dev,
 	const struct spi_dw_config *info = dev->config;
 	struct spi_dw_data *data = dev->data;
 	struct spi_context *ctx = &data->ctx;
-	uint32_t cs = ctx->config->slave;
+	uint32_t cs = ctx->config->peripheral;
 	enum jesd216_mode_type jedec_mode = calib_jedec_mode(op_info);
 	uint8_t ref_id[SPI_NOR_MAX_ID_LEN];
 	uint8_t read_id[SPI_NOR_MAX_ID_LEN];
@@ -294,9 +295,8 @@ out:
 	if (!spi_dw_is_peripheral(spi)) {
 		if (spi_cs_is_gpio(ctx->config)) {
 			spi_context_cs_control(ctx, false);
-		} else {
-			write_ser(dev, 0);
 		}
+		write_ser(dev, 0);
 	}
 
 	LOG_DBG("SPI transaction completed %s error",
@@ -506,8 +506,22 @@ static int spi_dw_configure(const struct device *dev,
 
 	if (!spi_dw_is_peripheral(spi)) {
 		/* Baud rate and Slave select, for master only */
-		write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency,
-						    config->frequency));
+		if (info->timing_calibration_disabled) {
+			write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, config->frequency));
+			write_rx_sample_dly(dev, 0);
+		} else if (TIMING_CALIBRATION_INVALID != info->timing_calibration_delay_arr[config->peripheral]) {
+			write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, config->frequency));
+			write_rx_sample_dly(dev, info->timing_calibration_delay_arr[config->peripheral]);
+		} else {
+			write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, info->timing_calibration_clock_frequency));
+			write_rx_sample_dly(dev, 0);
+		}
+
+		if ((info->clock_frequency % config->frequency)!=0) {
+			LOG_INF("The hardware design results in the actual frequency not being equal to the set frequency,actual freq %u",
+				   (info->clock_frequency)/(((SPI_DW_CLK_DIVIDER(info->clock_frequency,config->frequency)))&SCKDV_BIT));
+		}
+		write_ser(dev, 1 << config->peripheral);
 	}
 
 	if (spi_dw_is_peripheral(spi)) {
@@ -534,6 +548,155 @@ static int spi_dw_configure(const struct device *dev,
 			     SPI_MODE_CPHA) ? 1 : 0,
 			    (SPI_MODE_GET(config->operation) &
 			     SPI_MODE_LOOP) ? 1 : 0,
+			    config->peripheral);
+	}
+
+	return 0;
+}
+
+static int spi_dw_configure_support_all(const struct device *dev,
+					struct spi_dw_data *spi,
+					const struct spi_config *config)
+{
+	const struct spi_dw_config *info = dev->config;
+	uint32_t ctrlr0 = 0U;
+
+	LOG_DBG("%p (prev %p)", config, spi->ctx.config);
+
+
+	if (config->operation & SPI_HALF_DUPLEX) {
+		LOG_ERR("Half-duplex not supported");
+		return -ENOTSUP;
+	}
+
+	/* Verify if requested op mode is relevant to this controller */
+	if (config->operation & SPI_OP_MODE_PERIPHERAL) {
+		if (!(info->serial_target)) {
+			LOG_ERR("Peripheral mode not supported");
+			return -ENOTSUP;
+		}
+	} else {
+		if (info->serial_target) {
+			LOG_ERR("Controller mode not supported");
+			return -ENOTSUP;
+		}
+	}
+
+	if (config->operation & SPI_TRANSFER_LSB) {
+		LOG_ERR("LSB-first not supported");
+		return -EINVAL;
+	}
+
+	if (!config->frequency) {
+		LOG_ERR("(%s): Frequency must not be zero", dev->name);
+		return -EINVAL;
+	}
+
+	/* return error if the expected bus frequency is
+	 * greater than half of the input core clock frequency
+	 */
+	if (config->frequency > (info->clock_frequency / DW_SPI_MIN_SCKDIV)) {
+		LOG_ERR("(%s): Invalid bus frequency", dev->name);
+		return -EINVAL;
+	}
+
+	if (IS_ENABLED(CONFIG_SPI_EXTENDED_MODES)) {
+		if ((config->operation & SPI_LINES_MASK) == SPI_LINES_QUAD) {
+			ctrlr0 |= DW_SPI_CTRLR0_FRF_QUAD;
+			LOG_DBG("Quad Line");
+		}else if ((config->operation & SPI_LINES_MASK) == SPI_LINES_SINGLE) {
+			ctrlr0 |= DW_SPI_CTRLR0_FRF_STD;
+			LOG_DBG("Single Line");
+		}else if((config->operation & SPI_LINES_MASK) == SPI_LINES_DUAL) {
+			ctrlr0 |= DW_SPI_CTRLR0_FRF_DUAL;
+			LOG_DBG("Dual Line");
+		}else {
+			LOG_DBG("  Unsupported configuration");
+			return -EINVAL;
+		}
+	}else {
+		return -EINVAL;
+
+	}
+
+	if (info->max_xfer_size < SPI_WORD_SIZE_GET(config->operation)) {
+		LOG_ERR("Max xfer size is %u, word size of %u not allowed",
+			info->max_xfer_size, SPI_WORD_SIZE_GET(config->operation));
+		return -ENOTSUP;
+	}
+
+	/* Word size */
+	if (info->max_xfer_size == 32) {
+		ctrlr0 |= DW_SPI_CTRLR0_DFS_32(SPI_WORD_SIZE_GET(config->operation));
+	} else {
+		ctrlr0 |= DW_SPI_CTRLR0_DFS_16(SPI_WORD_SIZE_GET(config->operation));
+	}
+
+	/* Determine how many bytes are required per-frame */
+	spi->dfs = SPI_WS_TO_DFS(SPI_WORD_SIZE_GET(config->operation));
+
+	/* SPI mode */
+	if (SPI_MODE_GET(config->operation) & SPI_MODE_CPOL) {
+		ctrlr0 |= DW_SPI_CTRLR0_SCPOL;
+	}
+
+	if (SPI_MODE_GET(config->operation) & SPI_MODE_CPHA) {
+		ctrlr0 |= DW_SPI_CTRLR0_SCPH;
+	}
+
+	if (SPI_MODE_GET(config->operation) & SPI_MODE_LOOP) {
+		ctrlr0 |= DW_SPI_CTRLR0_SRL;
+	}
+
+	/* Installing the configuration */
+	write_ctrlr0(dev, ctrlr0);
+
+	/* At this point, it's mandatory to set this on the context! */
+	spi->ctx.config = config;
+
+	if (!spi_dw_is_peripheral(spi)) {
+		/* Baud rate and chip select, for controller only */
+		if (info->timing_calibration_disabled) {
+			write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, config->frequency));
+			write_rx_sample_dly(dev, 0);
+		} else if (TIMING_CALIBRATION_INVALID != info->timing_calibration_delay_arr[config->peripheral]) {
+			write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, config->frequency));
+			write_rx_sample_dly(dev, info->timing_calibration_delay_arr[config->peripheral]);
+		} else {
+			write_baudr(dev, SPI_DW_CLK_DIVIDER(info->clock_frequency, info->timing_calibration_clock_frequency));
+			write_rx_sample_dly(dev, 0);
+		}
+		if ((info->clock_frequency % config->frequency)!=0) {
+			LOG_INF("The hardware design results in the actual frequency not being equal to the set frequency,actual freq %u",
+				   (info->clock_frequency)/(((SPI_DW_CLK_DIVIDER(info->clock_frequency,config->frequency)))&SCKDV_BIT));
+		}
+		write_ser(dev, 0);
+	}
+
+	if (spi_dw_is_peripheral(spi)) {
+		LOG_DBG("Installed peripheral config %p:"
+			" ws/dfs %u/%u, mode %u/%u/%u",
+			config,
+			SPI_WORD_SIZE_GET(config->operation), spi->dfs,
+			(SPI_MODE_GET(config->operation) &
+			SPI_MODE_CPOL) ? 1 : 0,
+			(SPI_MODE_GET(config->operation) &
+			SPI_MODE_CPHA) ? 1 : 0,
+			(SPI_MODE_GET(config->operation) &
+			SPI_MODE_LOOP) ? 1 : 0);
+	} else {
+		LOG_DBG("Installed controller config %p: freq %uHz (div = %u),"
+			    " ws/dfs %u/%u, mode %u/%u/%u, peripheral %u",
+			    config, config->frequency,
+			    SPI_DW_CLK_DIVIDER(info->clock_frequency,
+				config->frequency),
+			    SPI_WORD_SIZE_GET(config->operation), spi->dfs,
+			    (SPI_MODE_GET(config->operation) &
+			    SPI_MODE_CPOL) ? 1 : 0,
+			    (SPI_MODE_GET(config->operation) &
+			    SPI_MODE_CPHA) ? 1 : 0,
+			    (SPI_MODE_GET(config->operation) &
+			    SPI_MODE_LOOP) ? 1 : 0,
 			    config->peripheral);
 	}
 
@@ -692,12 +855,11 @@ static int transceive(const struct device *dev,
 	write_imr(dev, reg_data);
 
 	if (!spi_dw_is_peripheral(spi)) {
-		/* if cs is not defined as gpio, use hw cs */
+		/* GPIO CS still needs SER, or the controller never shifts. */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-		} else {
-			write_ser(dev, BIT(config->peripheral));
 		}
+		write_ser(dev, BIT(config->peripheral));
 	}
 
 	LOG_DBG("Enabling controller");
@@ -903,9 +1065,9 @@ static int transceive_read(const struct device *dev,
 		/* if cs is not defined as gpio, use hw cs */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		} else {
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		}
 	}
 
@@ -1071,9 +1233,9 @@ static int transceive_write_opcode_addr(const struct device *dev,
 		/* if cs is not defined as gpio, use hw cs */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		} else {
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		}
 	}
 
@@ -1215,9 +1377,9 @@ static int transceive_write(const struct device *dev,
 		/* if cs is not defined as gpio, use hw cs */
 		if (spi_cs_is_gpio(config)) {
 			spi_context_cs_control(&spi->ctx, true);
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		} else {
-			write_ser(dev, BIT(config->slave));
+			write_ser(dev, BIT(config->peripheral));
 		}
 	}
 	/* Wait DMA finish */
@@ -2137,16 +2299,6 @@ int spi_dw_init(const struct device *dev)
     }
 #endif
 
-#if defined(CONFIG_CLOCK_CONTROL)
-	if (info->clk_dev) {
-		err = clock_control_on(info->clk_dev, info->clk_id);
-		if (err < 0) {
-			LOG_ERR("Failed to enable the clock");
-			return err;
-		}
-	}
-#endif
-
 #if defined(CONFIG_RESET)
     if (info->reset.dev != NULL) {
         if (!device_is_ready(info->reset.dev)) {
@@ -2181,6 +2333,19 @@ int spi_dw_init(const struct device *dev)
 	/* Masking interrupt and making sure controller is disabled */
 	write_imr(dev, DW_SPI_IMR_MASK);
 	clear_bit_ssienr(dev);
+
+	k_sem_init(&spi->dma_rx_sem, 0, 1);
+	k_sem_init(&spi->dma_tx_sem, 0, 1);
+	k_mutex_init(&spi->bounce_lock);
+
+	/*
+	 * The initializer leaves slots without a child node at 0, which reads as
+	 * a valid delay; mark every slot uncalibrated.
+	 */
+	memset(info->timing_calibration_delay_arr, TIMING_CALIBRATION_INVALID,
+	       info->timing_calibration_delay_arr_size *
+	       sizeof(info->timing_calibration_delay_arr[0]));
+
 
 	LOG_DBG("Designware SPI driver initialized on device: %p", dev);
 
@@ -2261,15 +2426,6 @@ COND_CODE_1(IS_EQ(DT_NUM_IRQS(DT_DRV_INST(inst)), 1),              \
 		(SPI_CFG_IRQS_MULTIPLE_ERR_LINES(inst)))))	   \
 }
 
-#if defined(CONFIG_CLOCK_CONTROL)
-#define CLOCK_DW_CONFIG(n)                                                             \
-	IF_ENABLED(DT_INST_NODE_HAS_PROP(0, clocks),                                   \
-		   (.clk_dev = DEVICE_DT_GET(DT_INST_CLOCKS_CTLR(n)),                  \
-		    .clk_id = (clock_control_subsys_t)DT_INST_CLOCKS_CELL(n, clkid),))
-#else
-#define CLOCK_DW_CONFIG(n)
-#endif
-
 #define SPI_DW_INIT(inst)                                                                   \
 	IF_ENABLED(CONFIG_PINCTRL, (PINCTRL_DT_INST_DEFINE(inst);))                         \
 	SPI_DW_IRQ_HANDLER(inst);                                                           \
@@ -2307,7 +2463,6 @@ COND_CODE_1(IS_EQ(DT_NUM_IRQS(DT_DRV_INST(inst)), 1),              \
 		.timing_calibration_delay_arr_size = ARRAY_SIZE(timing_calibration_delay_arr_##inst), \
 		.timing_calibration_clock_frequency = DT_INST_PROP_OR(inst, timing_calibration_clock_frequency, 10000000), \
 		.timing_calibration_disabled = DT_INST_PROP_OR(inst, timing_calibration_disabled, false),           \
-		IF_ENABLED(CONFIG_PINCTRL, (.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(inst),)) \
 		COND_CODE_1(DT_INST_PROP(inst, aux_reg),                                    \
 			(.read_func = aux_reg_read,                                         \
 			.write_func = aux_reg_write,                                        \
@@ -2319,8 +2474,11 @@ COND_CODE_1(IS_EQ(DT_NUM_IRQS(DT_DRV_INST(inst)), 1),              \
 			.set_bit_func = reg_set_bit,                                        \
 			.clear_bit_func = reg_clear_bit,                                    \
 			.test_bit_func = reg_test_bit,))                                    \
+		IF_ENABLED(CONFIG_PINCTRL, (.pcfg = PINCTRL_DT_INST_DEV_CONFIG_GET(inst), ))                 \
+		IF_ENABLED(DT_HAS_CLOCKS(inst), (.ccfg = LS_DT_CLK_CFG_ITEM(inst), ))                       \
+		IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, resets), (.reset = RESET_DT_SPEC_INST_GET(inst), ))  \
 	};                                                                                  \
-	SPI_DEVICE_DT_INST_DEFINE(inst,                                                     \
+	SPI_DEVICE_DT_INST_DEFINE(inst,                                                         \
 		spi_dw_init,                                                                \
 		NULL,                                                                       \
 		&spi_dw_data_##inst,                                                        \
