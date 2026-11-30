@@ -65,10 +65,6 @@ struct spi_dw_config {
 #ifdef CONFIG_PINCTRL
 	const struct pinctrl_dev_config *pcfg;
 #endif
-#if defined(CONFIG_CLOCK_CONTROL)
-	const struct device *clk_dev;
-	const clock_control_subsys_t clk_id;
-#endif
 	spi_dw_read_t read_func;
 	spi_dw_write_t write_func;
 	spi_dw_set_bit_t set_bit_func;
