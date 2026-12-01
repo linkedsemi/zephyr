@@ -106,10 +106,11 @@ int mbedtls_ls_otbn_ecdsa_genkey(mbedtls_ecdsa_context *ctx, mbedtls_ecp_group_i
 				 int (*f_rng)(void *, unsigned char *, size_t), void *p_rng)
 {
 	int err;
+	struct otbn_deleg_stage *stage = NULL;
+	uint8_t *public_key;
+	uint8_t *private_key;
+	uint8_t *seed;
 	size_t n_size = ecdsa_curve_size(gid);
-	__attribute__((aligned(32))) uint8_t public_key[MAX_OTBN_CURVE_LEN * 2];
-	__attribute__((aligned(32))) uint8_t private_key[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t seed[MAX_OTBN_CURVE_LEN];
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
 
@@ -118,6 +119,18 @@ int mbedtls_ls_otbn_ecdsa_genkey(mbedtls_ecdsa_context *ctx, mbedtls_ecp_group_i
 		err = ls_otbn_err_to_mbedtls(LS_OTBN_ERR_NOSUPP);
 		goto exit;
 	}
+
+	/* Payloads go through the bus-owned staging buffer: it is line aligned
+	 * (so the cache maintenance never touches a neighbouring line) and the
+	 * acquire also serializes concurrent callers. */
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		err = ls_otbn_err_to_mbedtls(LS_OTBN_ERR_BUSY);
+		goto exit;
+	}
+	private_key = stage->slot[0];
+	public_key = stage->slot[1];
+	seed = stage->slot[2];
 
 	/* mbedtls_ecdsa_genkey() loads the group and callers rely on ctx->grp
 	 * afterwards (mbedtls_ecp_check_pubkey(), point export). Keep that. */
@@ -163,11 +176,11 @@ int mbedtls_ls_otbn_ecdsa_genkey(mbedtls_ecdsa_context *ctx, mbedtls_ecp_group_i
 		goto exit;
 	}
 
-	otbn_deleg_cache_invd(rpy->data[0], n_size);
-	otbn_deleg_cache_invd(rpy->data[1], n_size * 2);
-	ECDSA_MPI_READ(&ctx->private_d, rpy->data[0], n_size);
-	ECDSA_MPI_READ(&ctx->private_Q.private_X, rpy->data[1], n_size);
-	ECDSA_MPI_READ(&ctx->private_Q.private_Y, rpy->data[1] + n_size, n_size);
+	otbn_deleg_cache_invd(private_key, n_size);
+	otbn_deleg_cache_invd(public_key, n_size * 2);
+	ECDSA_MPI_READ(&ctx->private_d, private_key, n_size);
+	ECDSA_MPI_READ(&ctx->private_Q.private_X, public_key, n_size);
+	ECDSA_MPI_READ(&ctx->private_Q.private_Y, public_key + n_size, n_size);
 	/* data[1] carries affine X||Y; set Z=1 so this is a real affine point
 	 * rather than the Z==0 point at infinity that check_pubkey() rejects. */
 	err = mbedtls_mpi_lset(&ctx->private_Q.private_Z, 1);
@@ -180,11 +193,11 @@ int mbedtls_ls_otbn_ecdsa_genkey(mbedtls_ecdsa_context *ctx, mbedtls_ecp_group_i
 	err = 0;
 
 exit:
-	/* The peer writes the generated private key into this stack buffer; wipe
-	 * it (and the caller's seed) on every return path. */
-	mbedtls_platform_zeroize(private_key, sizeof(private_key));
-	mbedtls_platform_zeroize(seed, sizeof(seed));
-	mbedtls_platform_zeroize(public_key, sizeof(public_key));
+	if (stage != NULL) {
+		/* The slots carried the generated private key and the seed. */
+		otbn_deleg_stage_wipe();
+		otbn_deleg_stage_release();
+	}
 	return err;
 }
 
@@ -193,16 +206,17 @@ int mbedtls_ls_otbn_ecdsa_sign(mbedtls_ecp_group *grp, mbedtls_mpi *r, mbedtls_m
 			       int (*f_rng)(void *, unsigned char *, size_t), void *p_rng)
 {
 	int err;
-	/* Derived from the whitelist rather than from grp->nbits: the buffers
+	/* Derived from the whitelist rather than from grp->nbits: the slots
 	 * below are MAX_OTBN_CURVE_LEN wide, and a group this proxy does not
 	 * support (secp521r1, ...) would yield a larger n_size and overflow
 	 * them. Validating here also fails before spending a round trip. */
 	size_t n_size = ecdsa_curve_size(grp->id);
 	size_t buf_len;
-	__attribute__((aligned(32))) uint8_t r_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t s_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t private_key[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t user_buf[MAX_OTBN_CURVE_LEN] = {0};
+	struct otbn_deleg_stage *stage = NULL;
+	uint8_t *r_buf;
+	uint8_t *s_buf;
+	uint8_t *private_key;
+	uint8_t *user_buf;
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
 
@@ -210,6 +224,17 @@ int mbedtls_ls_otbn_ecdsa_sign(mbedtls_ecp_group *grp, mbedtls_mpi *r, mbedtls_m
 		err = ls_otbn_err_to_mbedtls(LS_OTBN_ERR_NOSUPP);
 		goto exit;
 	}
+
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		err = ls_otbn_err_to_mbedtls(LS_OTBN_ERR_BUSY);
+		goto exit;
+	}
+	private_key = stage->slot[0];
+	user_buf = stage->slot[1];
+	r_buf = stage->slot[2];
+	s_buf = stage->slot[3];
+
 	buf_len = blen > n_size ? n_size : blen;
 
 	memcpy(user_buf, buf, buf_len);
@@ -263,22 +288,21 @@ int mbedtls_ls_otbn_ecdsa_sign(mbedtls_ecp_group *grp, mbedtls_mpi *r, mbedtls_m
 		goto exit;
 	}
 
-	otbn_deleg_cache_invd(rpy->data[2], n_size);
-	otbn_deleg_cache_invd(rpy->data[3], n_size);
-	ECDSA_MPI_READ(r, rpy->data[2], n_size);
-	ECDSA_MPI_READ(s, rpy->data[3], n_size);
+	otbn_deleg_cache_invd(r_buf, n_size);
+	otbn_deleg_cache_invd(s_buf, n_size);
+	ECDSA_MPI_READ(r, r_buf, n_size);
+	ECDSA_MPI_READ(s, s_buf, n_size);
 
 	LOG_HEXDUMP_DBG(rpy->data[2], n_size, "sign r_buf");
 	LOG_HEXDUMP_DBG(rpy->data[3], n_size, "sign s_buf");
 	err = 0;
 
 exit:
-	/* The caller's private key and the nonce both lived in these stack
-	 * buffers; wipe them on every return path. */
-	mbedtls_platform_zeroize(private_key, sizeof(private_key));
-	mbedtls_platform_zeroize(r_buf, sizeof(r_buf));
-	mbedtls_platform_zeroize(s_buf, sizeof(s_buf));
-	mbedtls_platform_zeroize(user_buf, sizeof(user_buf));
+	if (stage != NULL) {
+		/* The slots carried the private key, the nonce and the message. */
+		otbn_deleg_stage_wipe();
+		otbn_deleg_stage_release();
+	}
 	return err;
 }
 
@@ -291,18 +315,29 @@ int mbedtls_ls_otbn_ecdsa_verify(mbedtls_ecp_group *grp,
 	int err;
 	size_t n_size = ecdsa_curve_size(grp->id);
 	size_t buf_len;
-	__attribute__((aligned(32))) uint8_t r_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t s_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t user_buf[MAX_OTBN_CURVE_LEN] = {0};
-	__attribute__((aligned(32))) uint8_t public_key[MAX_OTBN_CURVE_LEN * 2];
+	struct otbn_deleg_stage *stage;
+	uint8_t *r_buf;
+	uint8_t *s_buf;
+	uint8_t *user_buf;
+	uint8_t *public_key;
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
 
 	/* See the note in _sign(): derive the size from the whitelist so an
-	 * unsupported group cannot overflow the fixed buffers. */
+	 * unsupported group cannot overflow the slots. */
 	if (n_size == 0) {
 		return ls_otbn_err_to_mbedtls(LS_OTBN_ERR_NOSUPP);
 	}
+
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return ls_otbn_err_to_mbedtls(LS_OTBN_ERR_BUSY);
+	}
+	public_key = stage->slot[0];
+	user_buf = stage->slot[1];
+	r_buf = stage->slot[2];
+	s_buf = stage->slot[3];
+
 	buf_len = blen > n_size ? n_size : blen;
 
 	memcpy(user_buf, buf, buf_len);
@@ -326,13 +361,19 @@ int mbedtls_ls_otbn_ecdsa_verify(mbedtls_ecp_group *grp,
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_ECDSA_MS);
 	if (err) {
-		return ls_otbn_err_to_mbedtls(err);
+		err = ls_otbn_err_to_mbedtls(err);
+		goto exit;
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status != 0) {
 		LOG_DBG("ecdsa verification failed or input parameters are incorrect");
 	}
-	return ecdsa_peer_rc(rpy);
+	err = ecdsa_peer_rc(rpy);
+
+exit:
+	otbn_deleg_stage_wipe();
+	otbn_deleg_stage_release();
+	return err;
 }
 
 /* Only when the build asks the delegation to BE the ECDSA alternative do we
@@ -538,7 +579,7 @@ int otbn_deleg_mbedtls_ecdsa_genkey_rng(const struct otbn_delegate_params *req,
 	mbedtls_ecdsa_context ctx;
 	mbedtls_mpi r, s;
 	mbedtls_ecp_group_id gid = (mbedtls_ecp_group_id)req->arg[0];
-	__attribute__((aligned(32))) uint8_t seed_buf[MAX_OTBN_CURVE_LEN];
+	__aligned(CONFIG_DCACHE_LINE_SIZE) uint8_t seed_buf[OTBN_DELEG_LINE_LEN(MAX_OTBN_CURVE_LEN)];
 	struct otbn_deleg_rng_once rng;
 	uint8_t curve_size;
 	int err;
@@ -603,7 +644,7 @@ int otbn_deleg_mbedtls_ecdsa_sign_rng(const struct otbn_delegate_params *req,
 	mbedtls_ecdsa_context ctx;
 	mbedtls_mpi r, s;
 	mbedtls_ecp_group_id gid = (mbedtls_ecp_group_id)req->arg[0];
-	__attribute__((aligned(32))) uint8_t nonce_buf[MAX_OTBN_CURVE_LEN];
+	__aligned(CONFIG_DCACHE_LINE_SIZE) uint8_t nonce_buf[OTBN_DELEG_LINE_LEN(MAX_OTBN_CURVE_LEN)];
 	struct otbn_deleg_rng_once rng;
 	uint8_t curve_size;
 	int err;
