@@ -39,6 +39,7 @@
 
 #include "otbn_delegation.h"
 #include "ls_otbn_config.h"
+#include "ls_otbn_err.h"
 
 /* ECDSA is one round trip of a few ms; RSA modexp is orders of magnitude
  * slower. The bus takes the bound per call, so each op passes its own. */
@@ -54,36 +55,61 @@ static bool wolfssl_curve_supported(uint32_t curve)
 }
 
 #if defined(CONFIG_WOLFSSL_LINKEDSEMI_OTBN_DELEGATION_CLIENT)
+/*
+ * Every payload is copied through the bus-owned staging buffer: wolfSSL hands
+ * in arbitrary caller buffers, which may share a cache line with unrelated
+ * data, while the cache helpers work on whole lines. otbn_deleg_stage_acquire()
+ * also serializes callers, so the static buffer is safe to reuse.
+ */
+#define WOLFSSL_STAGE_EXIT(ret_value)                                          \
+	do {                                                                    \
+		otbn_deleg_stage_wipe();                                        \
+		otbn_deleg_stage_release();                                     \
+		return (ret_value);                                             \
+	} while (0)
 
 int ls_otbn_get_key_pair(uint32_t curve, uint32_t curve_size, uint8_t *private_key,
 			 uint8_t *public_x, uint8_t *public_y)
 {
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
+	struct otbn_deleg_stage *stage;
+	uint8_t *sk, *px, *py;
 	int err;
 
-	otbn_deleg_cache_flush(private_key, curve_size);
-	otbn_deleg_cache_flush(public_x, curve_size);
-	otbn_deleg_cache_flush(public_y, curve_size);
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return LS_OTBN_ERR_BUSY;
+	}
+	sk = stage->slot[0];
+	px = stage->slot[1];
+	py = stage->slot[2];
+
+	otbn_deleg_cache_flush(sk, curve_size);
+	otbn_deleg_cache_flush(px, curve_size);
+	otbn_deleg_cache_flush(py, curve_size);
 
 	req.op = OTBN_DELEG_OP_WOLFSSL_GENKEY;
 	req.arg[0] = curve;
 	req.arg[1] = curve_size;
-	req.data[0] = private_key;
-	req.data[1] = public_x;
-	req.data[2] = public_y;
+	req.data[0] = sk;
+	req.data[1] = px;
+	req.data[2] = py;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_ECDSA_MS);
 	if (err) {
-		return err;
+		WOLFSSL_STAGE_EXIT(err);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status == 0) {
-		otbn_deleg_cache_invd(rpy->data[0], curve_size);
-		otbn_deleg_cache_invd(rpy->data[1], curve_size);
-		otbn_deleg_cache_invd(rpy->data[2], curve_size);
+		otbn_deleg_cache_invd(sk, curve_size);
+		otbn_deleg_cache_invd(px, curve_size);
+		otbn_deleg_cache_invd(py, curve_size);
+		memcpy(private_key, sk, curve_size);
+		memcpy(public_x, px, curve_size);
+		memcpy(public_y, py, curve_size);
 	}
-	return rpy->status;
+	WOLFSSL_STAGE_EXIT(rpy->status);
 }
 
 int ls_otbn_sign_hash(uint32_t curve, uint32_t curve_size, uint8_t *private_key,
@@ -91,35 +117,51 @@ int ls_otbn_sign_hash(uint32_t curve, uint32_t curve_size, uint8_t *private_key,
 {
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
+	struct otbn_deleg_stage *stage;
+	uint8_t *sk, *m, *rb, *sb;
 	int err;
 
 	if (!wolfssl_curve_supported(curve)) {
 		return WC_HW_E;
 	}
 
-	otbn_deleg_cache_flush(private_key, curve_size);
-	otbn_deleg_cache_flush(msg, curve_size);
-	otbn_deleg_cache_flush(r, curve_size);
-	otbn_deleg_cache_flush(s, curve_size);
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return LS_OTBN_ERR_BUSY;
+	}
+	sk = stage->slot[0];
+	m = stage->slot[1];
+	rb = stage->slot[2];
+	sb = stage->slot[3];
+
+	memcpy(sk, private_key, curve_size);
+	memcpy(m, msg, curve_size);
+
+	otbn_deleg_cache_flush(sk, curve_size);
+	otbn_deleg_cache_flush(m, curve_size);
+	otbn_deleg_cache_flush(rb, curve_size);
+	otbn_deleg_cache_flush(sb, curve_size);
 
 	req.op = OTBN_DELEG_OP_WOLFSSL_SIGN;
 	req.arg[0] = curve;
 	req.arg[1] = curve_size;
-	req.data[0] = private_key;
-	req.data[1] = msg;
-	req.data[2] = r;
-	req.data[3] = s;
+	req.data[0] = sk;
+	req.data[1] = m;
+	req.data[2] = rb;
+	req.data[3] = sb;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_ECDSA_MS);
 	if (err) {
-		return err;
+		WOLFSSL_STAGE_EXIT(err);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status == 0) {
-		otbn_deleg_cache_invd(rpy->data[2], curve_size);
-		otbn_deleg_cache_invd(rpy->data[3], curve_size);
+		otbn_deleg_cache_invd(rb, curve_size);
+		otbn_deleg_cache_invd(sb, curve_size);
+		memcpy(r, rb, curve_size);
+		memcpy(s, sb, curve_size);
 	}
-	return rpy->status;
+	WOLFSSL_STAGE_EXIT(rpy->status);
 }
 
 int ls_otbn_verify_hash(uint32_t curve, uint32_t curve_size, uint8_t *r, uint8_t *s,
@@ -127,42 +169,56 @@ int ls_otbn_verify_hash(uint32_t curve, uint32_t curve_size, uint8_t *r, uint8_t
 {
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
-	/* The wire carries the peer's public key packed as X||Y in one buffer: the
-	 * frame has four buffer slots (32 bytes total) and verify already needs
-	 * three of them for r, s and the message. */
-	__attribute__((aligned(32))) uint8_t pub_xy[2 * 48];
+	struct otbn_deleg_stage *stage;
+	uint8_t *rb, *sb, *m, *pub_xy;
 	int err;
 
 	if (!wolfssl_curve_supported(curve)) {
 		return WC_HW_E;
 	}
 
-	otbn_deleg_cache_flush(r, curve_size);
-	otbn_deleg_cache_flush(s, curve_size);
-	otbn_deleg_cache_flush(msg, curve_size);
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return LS_OTBN_ERR_BUSY;
+	}
+	rb = stage->slot[0];
+	sb = stage->slot[1];
+	m = stage->slot[2];
+	/* The wire carries the peer public key packed as X||Y in one buffer: the
+	 * frame has four buffer slots and verify already needs three of them. */
+	pub_xy = stage->slot[3];
+
+	memcpy(rb, r, curve_size);
+	memcpy(sb, s, curve_size);
+	memcpy(m, msg, curve_size);
 	memcpy(pub_xy, pub_x, curve_size);
 	memcpy(pub_xy + curve_size, pub_y, curve_size);
+
+	otbn_deleg_cache_flush(rb, curve_size);
+	otbn_deleg_cache_flush(sb, curve_size);
+	otbn_deleg_cache_flush(m, curve_size);
 	otbn_deleg_cache_flush(pub_xy, 2 * curve_size);
 
 	req.op = OTBN_DELEG_OP_WOLFSSL_VERIFY;
 	req.arg[0] = curve;
 	req.arg[1] = curve_size;
-	req.data[0] = r;
-	req.data[1] = s;
-	req.data[2] = msg;
+	req.data[0] = rb;
+	req.data[1] = sb;
+	req.data[2] = m;
 	req.data[3] = pub_xy;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_ECDSA_MS);
 	if (err) {
-		return err;
+		WOLFSSL_STAGE_EXIT(err);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status == 0) {
-		/* The local routine stores the OTBN r_x into `s`; that buffer is
-		 * the one the caller (ecc.c) reads back to decide the verdict. */
-		otbn_deleg_cache_invd(rpy->data[1], curve_size);
+		/* The local routine stores the OTBN r_x into the s buffer; that is
+		 * the value the caller (ecc.c) reads back to decide the verdict. */
+		otbn_deleg_cache_invd(sb, curve_size);
+		memcpy(s, sb, curve_size);
 	}
-	return rpy->status;
+	WOLFSSL_STAGE_EXIT(rpy->status);
 }
 
 int ls_otbn_shared_secret(uint32_t curve, uint32_t curve_size, uint8_t *private_key,
@@ -170,30 +226,46 @@ int ls_otbn_shared_secret(uint32_t curve, uint32_t curve_size, uint8_t *private_
 {
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
+	struct otbn_deleg_stage *stage;
+	uint8_t *sk, *px, *py;
 	int err;
 
-	otbn_deleg_cache_flush(private_key, curve_size);
-	otbn_deleg_cache_flush(public_x, curve_size);
-	otbn_deleg_cache_flush(public_y, curve_size);
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return LS_OTBN_ERR_BUSY;
+	}
+	sk = stage->slot[0];
+	px = stage->slot[1];
+	py = stage->slot[2];
+
+	memcpy(sk, private_key, curve_size);
+	memcpy(px, public_x, curve_size);
+	memcpy(py, public_y, curve_size);
+
+	otbn_deleg_cache_flush(sk, curve_size);
+	otbn_deleg_cache_flush(px, curve_size);
+	otbn_deleg_cache_flush(py, curve_size);
 
 	req.op = OTBN_DELEG_OP_WOLFSSL_SHARED_SECRET;
 	req.arg[0] = curve;
 	req.arg[1] = curve_size;
-	req.data[0] = private_key;
-	req.data[1] = public_x;
-	req.data[2] = public_y;
+	req.data[0] = sk;
+	req.data[1] = px;
+	req.data[2] = py;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_ECDSA_MS);
 	if (err) {
-		return err;
+		WOLFSSL_STAGE_EXIT(err);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status == 0) {
-		/* The result is written back into public_x/public_y. */
-		otbn_deleg_cache_invd(rpy->data[1], curve_size);
-		otbn_deleg_cache_invd(rpy->data[2], curve_size);
+		/* The result is written back into the x/y buffers. */
+		otbn_deleg_cache_invd(px, curve_size);
+		otbn_deleg_cache_invd(py, curve_size);
+		memcpy(public_x, px, curve_size);
+		memcpy(public_y, py, curve_size);
 	}
-	return rpy->status;
+	WOLFSSL_STAGE_EXIT(rpy->status);
 }
 
 int ls_rsa_modexp_encrypt(const uint8_t *in, uint32_t inLen, uint8_t *out,
@@ -202,31 +274,52 @@ int ls_rsa_modexp_encrypt(const uint8_t *in, uint32_t inLen, uint8_t *out,
 {
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
+	struct otbn_deleg_stage *stage;
+	uint8_t *inb, *expb, *nb, *outb;
 	uint32_t num_bytes = n_size / 8;
 	int err;
 
-	otbn_deleg_cache_flush((void *)in, num_bytes);
-	otbn_deleg_cache_flush(out, num_bytes);
-	otbn_deleg_cache_flush(exp, num_bytes);
-	otbn_deleg_cache_flush((void *)key_n, num_bytes);
+	if (num_bytes > OTBN_DELEG_STAGE_SLOT_BYTES) {
+		return LS_OTBN_ERR_NOSUPP;
+	}
+
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return LS_OTBN_ERR_BUSY;
+	}
+	inb = stage->slot[0];
+	expb = stage->slot[1];
+	nb = stage->slot[2];
+	outb = stage->slot[3];
+
+	memcpy(inb, in, num_bytes);
+	memcpy(expb, exp, num_bytes);
+	memcpy(nb, key_n, num_bytes);
+	memset(outb, 0, num_bytes);
+
+	otbn_deleg_cache_flush(inb, num_bytes);
+	otbn_deleg_cache_flush(expb, num_bytes);
+	otbn_deleg_cache_flush(nb, num_bytes);
+	otbn_deleg_cache_flush(outb, num_bytes);
 
 	req.op = OTBN_DELEG_OP_WOLFSSL_RSA_MODEXP_PUB;
 	req.arg[0] = n_size;
-	req.data[0] = (uint8_t *)in;
-	req.data[1] = exp;
-	req.data[2] = (uint8_t *)key_n;
-	req.data[3] = out;
+	req.data[0] = inb;
+	req.data[1] = expb;
+	req.data[2] = nb;
+	req.data[3] = outb;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_RSA_MS);
 	if (err) {
-		return err;
+		WOLFSSL_STAGE_EXIT(err);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status == 0) {
-		otbn_deleg_cache_invd(rpy->data[3], num_bytes);
+		otbn_deleg_cache_invd(outb, num_bytes);
+		memcpy(out, outb, num_bytes);
 		*outLen = num_bytes;
 	}
-	return rpy->status;
+	WOLFSSL_STAGE_EXIT(rpy->status);
 }
 
 int ls_rsa_modexp_decrypt(const uint8_t *in, uint32_t inLen, uint8_t *out,
@@ -235,33 +328,55 @@ int ls_rsa_modexp_decrypt(const uint8_t *in, uint32_t inLen, uint8_t *out,
 {
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
+	struct otbn_deleg_stage *stage;
+	uint8_t *inb, *db, *nb, *outb;
 	uint32_t num_bytes = d_size / 8;
 	int err;
 
-	otbn_deleg_cache_flush((void *)in, num_bytes);
-	otbn_deleg_cache_flush(out, num_bytes);
-	otbn_deleg_cache_flush(key_d, num_bytes);
-	otbn_deleg_cache_flush((void *)key_n, num_bytes);
+	if (num_bytes > OTBN_DELEG_STAGE_SLOT_BYTES) {
+		return LS_OTBN_ERR_NOSUPP;
+	}
+
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return LS_OTBN_ERR_BUSY;
+	}
+	inb = stage->slot[0];
+	db = stage->slot[1];
+	nb = stage->slot[2];
+	outb = stage->slot[3];
+
+	memcpy(inb, in, num_bytes);
+	memcpy(db, key_d, num_bytes);
+	memcpy(nb, key_n, num_bytes);
+	memset(outb, 0, num_bytes);
+
+	otbn_deleg_cache_flush(inb, num_bytes);
+	otbn_deleg_cache_flush(db, num_bytes);
+	otbn_deleg_cache_flush(nb, num_bytes);
+	otbn_deleg_cache_flush(outb, num_bytes);
 
 	req.op = OTBN_DELEG_OP_WOLFSSL_RSA_MODEXP_PRV;
 	req.arg[0] = d_size;
-	req.data[0] = (uint8_t *)in;
-	req.data[1] = key_d;
-	req.data[2] = (uint8_t *)key_n;
-	req.data[3] = out;
+	req.data[0] = inb;
+	req.data[1] = db;
+	req.data[2] = nb;
+	req.data[3] = outb;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_RSA_MS);
 	if (err) {
-		return err;
+		WOLFSSL_STAGE_EXIT(err);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status == 0) {
-		otbn_deleg_cache_invd(rpy->data[3], num_bytes);
+		otbn_deleg_cache_invd(outb, num_bytes);
+		memcpy(out, outb, num_bytes);
 		*outLen = num_bytes;
 	}
-	return rpy->status;
+	WOLFSSL_STAGE_EXIT(rpy->status);
 }
 
+#undef WOLFSSL_STAGE_EXIT
 #else /* server */
 
 /* The local OTBN sequences live in the wolfssl port and are built when this
