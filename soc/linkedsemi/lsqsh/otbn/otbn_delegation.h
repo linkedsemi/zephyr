@@ -16,6 +16,10 @@
  * - The payload is an array of pointers: both cores share SRAM, so buffers are
  *   addressed directly. Cache maintenance stays with the family that owns the
  *   buffer, through otbn_deleg_cache_flush() / otbn_deleg_cache_invd().
+ *   Those buffers must be cache-line aligned (declare them
+ *   __aligned(CONFIG_DCACHE_LINE_SIZE)): the controller works on whole lines,
+ *   so an unaligned start would also touch the neighbouring line, and the bus
+ *   does not copy. The helpers assert on the start address.
  * - There is no wire version field: client and server images must come from the
  *   same build tree. A mismatched pair surfaces as a reply the caller cannot
  *   serve (status OTBN_DELEG_ERR_UNKNOWN_OP), never as silent corruption.
@@ -77,10 +81,17 @@
  *  3. keep the frame within the channel width (see the note above).
  */
 
+
 #ifndef OTBN_DELEGATION_H
 #define OTBN_DELEGATION_H
 
 #include <stddef.h>
+
+/* Round a payload length up to whole cache lines: the bus invalidates whole
+ * lines, so the last line it touches must belong to the buffer itself. */
+#define OTBN_DELEG_LINE_LEN(len) \
+	(((len) + CONFIG_DCACHE_LINE_SIZE - 1U) & ~(CONFIG_DCACHE_LINE_SIZE - 1U))
+
 #include <stdint.h>
 
 #include "ls_otbn_err.h"
@@ -172,6 +183,29 @@ const struct otbn_delegate_params *otbn_deleg_reply(void);
  * the sys_cache_* calls directly so every exchange point is greppable. */
 void otbn_deleg_cache_flush(void *addr, size_t size);
 void otbn_deleg_cache_invd(void *addr, size_t size);
+
+/* Staging area for delegated payloads, owned by the bus. A family copies its
+ * payload into these slots, points the request at them and copies the result
+ * back out, so no caller buffer ever crosses the bus. The buffer is static and
+ * reused: acquire() serializes callers, and a caller must not touch the slots
+ * after release(). Each slot is cache-line aligned and sized for the largest
+ * RSA modulus, so the cache maintenance helpers never see a partial line. */
+#define OTBN_DELEG_STAGE_SLOTS 4
+#define OTBN_DELEG_STAGE_SLOT_BYTES 512
+
+struct otbn_deleg_stage {
+	uint8_t slot[OTBN_DELEG_STAGE_SLOTS][OTBN_DELEG_STAGE_SLOT_BYTES];
+};
+
+/* Returns NULL when the calling thread already holds the stage (recursive
+ * acquisition); callers must treat that as a failure and must not release. */
+struct otbn_deleg_stage *otbn_deleg_stage_acquire(void);
+void otbn_deleg_stage_release(void);
+
+/* Wipe every slot. Families that carried key material must call this before
+ * releasing the stage: the buffer is static and reused, so anything left in it
+ * stays in shared SRAM until the next request overwrites it. */
+void otbn_deleg_stage_wipe(void);
 
 /* ---------------------------------------------------------------- server */
 
