@@ -15,9 +15,9 @@
 #include "ls_otbn_rsa.h"
 #include "ls_msp_otbn.h"
 
-/* Session acquire timeout in seconds. Failure to get the session is reported as
- * -EBUSY: the caller can retry, and the OTBN is a shared accelerator. */
-#define OTBN_RSA_KEYGEN_SESSION_TIMEOUT_S   10
+/* Session wait follows the single OTBN request timeout knob (ms -> s).
+ * Failure to get the session is reported as -EBUSY: the caller can retry,
+ * and the OTBN is a shared accelerator. */
 
 /* Attempt budget per prime. The search has no guaranteed bound, so a broken or
  * biased RNG must not hang the caller forever; 20000 candidates is two orders
@@ -370,8 +370,7 @@ int otbn_rsa_check_prime(otbn_rsa_keygen_size_t size,
         return -EINVAL;
     }
 
-    ret = ls_otbn_session_acquire(OTBN_FIRMWARE_RSA_KEYGEN,
-                                  OTBN_RSA_KEYGEN_SESSION_TIMEOUT_S);
+    ret = ls_otbn_session_acquire_default(OTBN_FIRMWARE_RSA_KEYGEN);
     if (ret != 0) {
         return -EBUSY;
     }
@@ -451,8 +450,7 @@ int otbn_rsa_key_from_pq(otbn_rsa_keygen_size_t size, const uint8_t *p_le,
         return -EINVAL;
     }
 
-    ret = ls_otbn_session_acquire(OTBN_FIRMWARE_RSA_KEYGEN,
-                                  OTBN_RSA_KEYGEN_SESSION_TIMEOUT_S);
+    ret = ls_otbn_session_acquire_default(OTBN_FIRMWARE_RSA_KEYGEN);
     if (ret != 0) {
         return -EBUSY;
     }
@@ -525,8 +523,7 @@ int otbn_rsa_keygen(const otbn_rsa_keygen_req_t *req)
         return -EINVAL;
     }
 
-    ret = ls_otbn_session_acquire(OTBN_FIRMWARE_RSA_KEYGEN,
-                                  OTBN_RSA_KEYGEN_SESSION_TIMEOUT_S);
+    ret = ls_otbn_session_acquire_default(OTBN_FIRMWARE_RSA_KEYGEN);
     if (ret != 0) {
         return -EBUSY;
     }

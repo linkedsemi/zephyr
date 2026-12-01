@@ -42,6 +42,24 @@ config LS_OTBN_DELEGATION_SERVER
 	  every operation family it is expected to serve.
 
 
+config LS_OTBN_REQUEST_TIMEOUT_MS
+	int "OTBN request timeout in milliseconds (proxy call and session acquire)"
+	default 120000
+	range 1000 2147483
+	help
+	  Single timeout for OTBN requests crossing the delegation bus and for
+	  local OTBN session acquisition:
+	  * otbn_deleg_call(): how long a client waits for the peer's reply.
+	  * ls_otbn_session_acquire(): how long a caller waits for the engine
+	    session (seconds derived from this value, floor division).
+	  The minimum is 1000 ms: below that the derived session wait would be
+	  0 seconds and every contended acquire would fail immediately. The
+	  maximum keeps CONFIG * 1000 inside uint32_t (K_SECONDS overflow).
+	  Consider LS_OTBN_KEYGEN_OPERATION_TIMEOUT_MS (default 180000) when
+	  sizing: a peer busy with a local keygen holds the engine for up to
+	  that long. Callers that need a stricter bound may still pass their
+	  own value.
+
 config LS_OTBN_OPERATION_TIMEOUT_MS
 	int "OTBN operation timeout in milliseconds"
 	default 15000

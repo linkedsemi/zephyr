@@ -22,6 +22,7 @@
 #include "mbedtls/platform_util.h"
 
 #include "otbn_delegation.h"
+#include "ls_otbn_config.h"
 #include "mbedtls_otbn_ecdsa_mbox.h"
 #include "ls_otbn_err_mbedtls.h"
 
@@ -40,9 +41,8 @@ LOG_MODULE_DECLARE(mbedtls_otbn_mbox, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
 
 #define MAX_OTBN_CURVE_LEN 48 /* P384 -> 384 bit == 48 byte */
 
-/* ECDSA is one round trip of a few ms; RSA is orders of magnitude slower and
- * passes its own bound, which is why the bus takes the timeout per call. */
-#define OTBN_DELEG_TIMEOUT_ECDSA_MS 1000
+/* One knob for every OTBN request that crosses a core/driver boundary. */
+#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
 
 /* Importing a peer result of a fixed curve size can only fail on allocation.
  * Report mbedtls's own code (BUFFER_TOO_SMALL is reserved for an input that

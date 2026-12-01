@@ -13,6 +13,7 @@
 #include <zephyr/kernel.h>
 
 #include "otbn_delegation.h"
+#include "ls_otbn_config.h"
 #include "mbedtls_otbn_rsa_mbox.h"
 #include "ls_otbn_err_mbedtls.h"
 
@@ -29,10 +30,10 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(mbedtls_otbn_mbox, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
 
-/* A modexp is a few orders of magnitude slower than an ECDSA operation, which
- * is why the bus takes the bound per call. This is a safety net against a dead
- * or wedged peer, not an expected duration. */
-#define OTBN_DELEG_TIMEOUT_RSA_MS 10000
+/* One knob for every OTBN request that crosses a core/driver boundary; this
+ * bound is a safety net against a dead or wedged peer, not an expected
+ * duration. */
+#define OTBN_DELEG_TIMEOUT_RSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
 
 /* The OTBN RSA firmware implements these only; rsa_otbn_select_mode() returns 0
  * for anything else. */
