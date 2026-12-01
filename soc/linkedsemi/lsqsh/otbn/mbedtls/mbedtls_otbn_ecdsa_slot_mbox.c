@@ -74,10 +74,11 @@ static int slot_sign_impl(mbedtls_ecp_group *grp,
 	int err;
 	size_t n_size;
 	size_t buf_len;
-	__attribute__((aligned(32))) uint32_t slot = slot_id;
-	__attribute__((aligned(32))) uint8_t r_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t s_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t user_buf[MAX_OTBN_CURVE_LEN] = {0};
+	struct otbn_deleg_stage *stage;
+	uint32_t *slot;
+	uint8_t *r_buf;
+	uint8_t *s_buf;
+	uint8_t *user_buf;
 	struct otbn_delegate_params req = {0};
 	const struct otbn_delegate_params *rpy;
 
@@ -85,15 +86,37 @@ static int slot_sign_impl(mbedtls_ecp_group *grp,
 		return slot_result(status, LS_OTBN_ERR_INVAL, 0);
 	}
 
-	/* Derive the size from the whitelist instead of grp->nbits: the buffers
-	 * above are MAX_OTBN_CURVE_LEN wide and an unsupported group would make
+	/* Derive the size from the whitelist instead of grp->nbits: the slots
+	 * below are MAX_OTBN_CURVE_LEN wide and an unsupported group would make
 	 * a larger n_size overflow them. Failing here also saves a round trip. */
 	n_size = slot_curve_size(grp->id);
 	if (n_size == 0) {
 		return slot_result(status, LS_OTBN_ERR_NOSUPP, 0);
 	}
+
+	/* Payloads go through the bus-owned staging buffer, including the slot
+	 * id: the helpers flush whole cache lines, and a 4-byte id on its own
+	 * would drag a neighbouring line along. */
+	stage = otbn_deleg_stage_acquire();
+	if (stage == NULL) {
+		return slot_result(status, LS_OTBN_ERR_BUSY, 0);
+	}
+	slot = (uint32_t *)stage->slot[0];
+	user_buf = stage->slot[1];
+	r_buf = stage->slot[2];
+	s_buf = stage->slot[3];
+	*slot = slot_id;
+
+#define SLOT_STAGE_EXIT(code_value, crypto_code)                                \
+	do {                                                                    \
+		otbn_deleg_stage_wipe();                                        \
+		otbn_deleg_stage_release();                                     \
+		return slot_result(status, (code_value), (crypto_code));        \
+	} while (0)
+
 	buf_len = blen > n_size ? n_size : blen;
 
+	memset(user_buf, 0, OTBN_DELEG_LINE_LEN(MAX_OTBN_CURVE_LEN));
 	memcpy(user_buf, buf, buf_len);
 
 	/* With a caller RNG the nonce is generated here; r_buf doubles as the
@@ -103,7 +126,7 @@ static int slot_sign_impl(mbedtls_ecp_group *grp,
 	if (f_rng != NULL) {
 		err = f_rng(p_rng, r_buf, n_size);
 		if (err != 0) {
-			return slot_result(status, LS_OTBN_ERR_RNG, 0);
+			SLOT_STAGE_EXIT(LS_OTBN_ERR_RNG, 0);
 		}
 		otbn_deleg_cache_flush(r_buf, MAX_OTBN_CURVE_LEN);
 	} else {
@@ -112,8 +135,8 @@ static int slot_sign_impl(mbedtls_ecp_group *grp,
 
 	/* data[0] carries the slot id, not a key. Both the id and the hash are
 	 * written by this core and read by the peer. */
-	otbn_deleg_cache_flush(&slot, sizeof(slot));
-	otbn_deleg_cache_flush(user_buf, sizeof(user_buf));
+	otbn_deleg_cache_flush(slot, sizeof(*slot));
+	otbn_deleg_cache_flush(user_buf, OTBN_DELEG_LINE_LEN(MAX_OTBN_CURVE_LEN));
 	/* r/s are outputs. Clean any dirty stack line before the peer writes them;
 	 * otherwise an eviction while this call waits could write stale data back
 	 * over the peer's result. */
@@ -124,14 +147,14 @@ static int slot_sign_impl(mbedtls_ecp_group *grp,
 				 : OTBN_DELEG_OP_MBEDTLS_ECDSA_SIGN_SLOT;
 	req.arg[0] = (uint32_t)grp->id;
 	req.arg[1] = (uint32_t)buf_len;
-	req.data[0] = (uint8_t *)&slot;
+	req.data[0] = (uint8_t *)slot;
 	req.data[1] = user_buf;
 	req.data[2] = r_buf;
 	req.data[3] = s_buf;
 
 	err = otbn_deleg_call(&req, OTBN_DELEG_TIMEOUT_ECDSA_MS);
 	if (err != 0) {
-		return slot_result(status, err, 0);
+		SLOT_STAGE_EXIT(err, 0);
 	}
 	rpy = otbn_deleg_reply();
 	if (rpy->status != 0) {
@@ -140,20 +163,22 @@ static int slot_sign_impl(mbedtls_ecp_group *grp,
 		 * code in arg[0]; for a driver cause there is nothing to add. */
 		int peer = (int)(int32_t)rpy->arg[0];
 
-		return slot_result(status, rpy->status,
-				   rpy->status == LS_OTBN_ERR_MBEDTLS ? peer : 0);
+		SLOT_STAGE_EXIT(rpy->status,
+				rpy->status == LS_OTBN_ERR_MBEDTLS ? peer : 0);
 	}
 
-	otbn_deleg_cache_invd(rpy->data[2], n_size);
-	otbn_deleg_cache_invd(rpy->data[3], n_size);
+	otbn_deleg_cache_invd(r_buf, n_size);
+	otbn_deleg_cache_invd(s_buf, n_size);
 
 	err = mbedtls_mpi_read_binary_le(r, rpy->data[2], n_size);
 	if (err != 0) {
-		return slot_result(status, ls_otbn_err_from_mbedtls(err), err);
+		SLOT_STAGE_EXIT(ls_otbn_err_from_mbedtls(err), err);
 	}
 	err = mbedtls_mpi_read_binary_le(s, rpy->data[3], n_size);
-	return slot_result(status, ls_otbn_err_from_mbedtls(err), err);
+	SLOT_STAGE_EXIT(ls_otbn_err_from_mbedtls(err), err);
 }
+
+#undef SLOT_STAGE_EXIT
 
 int mbedtls_ls_otbn_ecdsa_sign_slot(mbedtls_ecp_group *grp,
 				    mbedtls_mpi *r, mbedtls_mpi *s,
@@ -453,7 +478,7 @@ int otbn_deleg_mbedtls_ecdsa_sign_slot_rng(const struct otbn_delegate_params *re
 	mbedtls_ecp_group grp;
 	mbedtls_mpi key, r, s;
 	uint8_t key_buf[MAX_OTBN_CURVE_LEN];
-	__attribute__((aligned(32))) uint8_t nonce_buf[MAX_OTBN_CURVE_LEN];
+	__aligned(CONFIG_DCACHE_LINE_SIZE) uint8_t nonce_buf[OTBN_DELEG_LINE_LEN(MAX_OTBN_CURVE_LEN)];
 	struct otbn_deleg_rng_once rng;
 	mbedtls_ecp_group_id gid;
 	size_t n_size;
