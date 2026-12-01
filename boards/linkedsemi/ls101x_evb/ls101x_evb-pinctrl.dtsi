@@ -71,6 +71,12 @@
 		input-enable;
 	};
 
+	/omit-if-no-ref/dwuart1_rx_pc01: dwuart1_rx_pc01 {
+		pinmux = <LS_PINMUX_SET('C', 1, DWUART1_RXD)>;
+		bias-pull-up;
+		input-enable;
+	};
+
 	/* DWUART2 */
 	/omit-if-no-ref/dwuart2_tx_pb08: dwuart2_tx_pb08 {
 		pinmux = <LS_PINMUX_SET('B', 8, DWUART2_TXD)>;
