@@ -216,6 +216,7 @@ static void flash_prog_work_handler(struct k_work *work)
 static int flash_prog_bind(struct sio_flash_prog *prog, const struct device *flash)
 {
     const struct flash_parameters *params;
+    uint64_t size;
 
     prog->flash = flash;
     prog->sector_size = CONFIG_ESPI_LPC_SIO_FLASH_PROG_SECTOR_SIZE;
@@ -225,8 +226,12 @@ static int flash_prog_bind(struct sio_flash_prog *prog, const struct device *fla
         return -ENODEV;
     }
 
-    params = flash_get_parameters(flash);
-    prog->capacity = (uint32_t)params->flash_size;
+    if (flash_get_size(flash, &size) == 0 && size != 0) {
+        prog->capacity = (uint32_t)size;
+    } else {
+        params = flash_get_parameters(flash);
+        prog->capacity = (uint32_t)params->flash_size;
+    }
 
     return 0;
 }
