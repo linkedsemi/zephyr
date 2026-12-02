@@ -218,8 +218,9 @@ static int linkedsemi_sdhci_set_io(const struct device *dev, struct sdhc_io *ios
             CLEAR_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_SEL_S0_CCLK_RX_MASK);
             CLEAR_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_SEL_S00_CCLK_RX_MASK);
             // clear delay
-            CLEAR_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_VAL_ACTIVE_MASK);
+            CLEAR_BIT(SYSC_APP_AWO->EMMC1_TX_RX_CLK, SYSC_APP_AWO_EMMC1_CLK_RX_CG_MASK);
             REG_FIELD_WR(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP, 0);
+            SET_BIT(SYSC_APP_AWO->EMMC1_TX_RX_CLK, SYSC_APP_AWO_EMMC1_CLK_RX_CG_MASK);
         } else if (ios->power_mode == SDHC_POWER_ON) {
             uint8_t val = sdhci_readb(host, SDHCI_POWER_CONTROL);
             val |= SDHCI_POWER_ON;
@@ -773,12 +774,13 @@ static int linkedsemi_sdhci_execute_hs200_tuning(const struct device *dev)
         return -ENOTSUP;
     }
 
-    uint8_t emmc1_dll_ctrl_decoder_r = REG_FIELD_RD(SYSC_APP_CPU->EMMC1_DLL_CTRL, SYSC_APP_CPU_EMMC1_DLL_CTRL_DECODER_R);
-    /* __ASSERT_NO_MSG((SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP_MASK >> SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP_POS) >= emmc1_dll_ctrl_decoder_r); */
-    for (uint16_t delay = 0; delay <= emmc1_dll_ctrl_decoder_r; delay++) {
-        CLEAR_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_VAL_ACTIVE_MASK);
+    const uint8_t emmc1_dll_ctrl_decoder_r = REG_FIELD_RD(SYSC_APP_CPU->EMMC1_DLL_CTRL, SYSC_APP_CPU_EMMC1_DLL_CTRL_DECODER_R);
+    const uint16_t delay_max = MIN((emmc1_dll_ctrl_decoder_r * 2), LINKEDSEMI_SDHCI_TUNING_DELAY_MAX);
+    for (uint16_t delay = 0; delay <= delay_max; delay++) {
+        CLEAR_BIT(SYSC_APP_AWO->EMMC1_TX_RX_CLK, SYSC_APP_AWO_EMMC1_CLK_RX_CG_MASK);
         REG_FIELD_WR(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP, delay);
-        SET_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_VAL_ACTIVE_MASK);
+        SET_BIT(SYSC_APP_AWO->EMMC1_TX_RX_CLK, SYSC_APP_AWO_EMMC1_CLK_RX_CG_MASK);
+        k_busy_wait(1);
 
         memset(tuning_data, 0, sizeof(tuning_data));
         sys_cache_data_flush_range(tuning_data, sizeof(tuning_data));
@@ -798,7 +800,7 @@ static int linkedsemi_sdhci_execute_hs200_tuning(const struct device *dev)
 
     size_t max_consecutive_start = 0;
     int max_length = find_max_consecutive_ones_region(&delay_bitmap, &max_consecutive_start);
-    CLEAR_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_VAL_ACTIVE_MASK);
+    CLEAR_BIT(SYSC_APP_AWO->EMMC1_TX_RX_CLK, SYSC_APP_AWO_EMMC1_CLK_RX_CG_MASK);
     if (max_length > 0) {
         DEV_INF(dev, "%s: tuning len: %d start bit: %zu", __func__, max_length, max_consecutive_start);
         DEV_INF(dev, "%s: tuning delay: %#x", __func__, max_consecutive_start + (max_length >> 1));
@@ -811,9 +813,17 @@ static int linkedsemi_sdhci_execute_hs200_tuning(const struct device *dev)
         REG_FIELD_WR(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP, 0);
         ret = -EIO;
     }
-    SET_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_VAL_ACTIVE_MASK);
+    SET_BIT(SYSC_APP_AWO->EMMC1_TX_RX_CLK, SYSC_APP_AWO_EMMC1_CLK_RX_CG_MASK);
+    k_busy_wait(1);
 
     host->execute_tuning = false;
+
+    for (uint32_t i = 0; i < delay_bitmap.num_bundles; i++) {
+        DEV_INF(dev, "delay_bitmap[%u:%u]: %8.8x", (i + 1) * 32 - 1, i * 32, delay_bitmap.bundles[i]);
+    }
+    uint32_t emmc1_dll_ctrl = SYSC_APP_CPU->EMMC1_DLL_CTRL;
+    uint32_t emmc1_ctrl = SYSC_APP_CPU->EMMC1_CTRL;
+    DEV_INF(dev, "emmc1_dll_ctrl: %#x emmc1_ctrl: %#x", emmc1_dll_ctrl, emmc1_ctrl);
 
     return ret;
 }
@@ -906,6 +916,7 @@ static int linkedsemi_sdhci_init(const struct device *dev)
     SET_BIT(SYSC_APP_AWO->EMMC1_CORE_TIM_CLK, SYSC_APP_AWO_EMMC1_CLK_CORE_CG_MASK);
     SET_BIT(SYSC_APP_AWO->EMMC1_CORE_TIM_CLK, SYSC_APP_AWO_EMMC1_CLK_TIM_CG_MASK);
     ls_clock_control_on(EMMC1_CLOCK);
+    CLEAR_BIT(SYSC_APP_CPU->EMMC1_CTRL, SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_VAL_ACTIVE_MASK);
 
     host->dev = dev;
     host->index = 0;
