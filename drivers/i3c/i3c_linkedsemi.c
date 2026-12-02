@@ -2147,6 +2147,22 @@ static void ls_i3c_target_isr(const struct device *dev)
 		if(I3C_CHECK_FLAG(base->SINTMASKED,I3C_SSTATUS_RXPEND_MASK))
 		{
 			uint8_t rx_data;
+
+			/* FIX: a write request may only be visible through the
+			 * latched MATCHED flag; STREQWR is a live status bit and
+			 * can already be clear when this ISR runs (verified with a
+			 * 50us delayed ISR: MATCHED pending, STREQWR=0). Data
+			 * arrival proves the write phase, so report the
+			 * transaction start from here as well. */
+			if ((data->state != LS_I3C_OP_STATE_WR) &&
+			    (data->state != LS_I3C_OP_STATE_IBI)) {
+				data->state = LS_I3C_OP_STATE_WR;
+				if ((target_cb != NULL) &&
+				    (target_cb->write_requested_cb != 0)) {
+					target_cb->write_requested_cb(data->target_config);
+				}
+			}
+
 			/* 以 RXCOUNT 为上限排空：非写相位读 SRDATAB 不会弹出 FIFO
 			 * （OREAD），只盯 RXPEND 标志会死循环占住 ISR。 */
 			uint32_t budget = ((base->SDATACTRL & I3C_SDATACTRL_RXCOUNT_MASK) >>
