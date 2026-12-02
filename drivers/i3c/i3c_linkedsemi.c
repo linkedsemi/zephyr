@@ -108,7 +108,7 @@ LOG_MODULE_DECLARE(i3c,CONFIG_I3C_LOG_LEVEL);
 	(I3C_SINTSET_START_MASK | I3C_SINTSET_MATCHED_MASK | I3C_SINTSET_STOP_MASK |   \
 	 I3C_SINTSET_DACHG_MASK | I3C_SINTSET_CCC_MASK | I3C_SINTSET_ERRWARN_MASK |    \
 	 I3C_SINTSET_RXPEND_MASK| I3C_SINTSET_CHANDLED_MASK |I3C_SINTSET_NOWCNTLR_MASK|  \
-	 I3C_SINTSET_EVENT_MASK | I3C_SINTSET_SLVRST_MASK)
+	 I3C_SINTSET_SLVRST_MASK)
 
 struct i3c_fifo_info
 {
@@ -2164,11 +2164,24 @@ static void ls_i3c_target_isr(const struct device *dev)
 
 			/* Check error or warning has occurred */
 			if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SSTATUS_STOP_MASK) || I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_ERRWARN_MASK)) {
+				/* EVDET 只在 IBI/HJ 请求时进入 2/3 终态，且会被
+				 * SSTATUS.EVENT 的 W1C 清 0；在 STOP 分支里据此把
+				 * IBI/HJ 的 STOP 与普通私有传输的 STOP 区分开。 */
+				uint32_t evdet = (base->SSTATUS & I3C_SSTATUS_EVDET_MASK) >>
+						 I3C_SSTATUS_EVDET_POS;
+				bool ibi_done =
+					(evdet == STATUS_EVDET_REQ_SENT_ACKED) ||
+					(evdet == STATUS_EVDET_REQ_SENT_NACKED);
+
 				/* STOP 分支必须 FLUSHTB：STOP 时清空 TX FIFO，使 stop_cb
 				 * 的 prefill 从 buf[0] 起写，数据流恒为 buf 干净前缀、
 				 * END0 位置正确；不清会让残留与新 prefill 拼接、END0
-				 * 位置漂移。 */
-				base->SDATACTRL |= I3C_SDATACTRL_FLUSHTB_MASK;
+				 * 位置漂移。IBI/HJ 的 STOP 不经过 stop_cb，且 IBI 数据
+				 * 不走 TX FIFO；这里保留原有 prefill，避免 IBI 后的读
+				 * 失去预填（ibi_sync=2：触发→IBI→读回）。 */
+				if (!ibi_done) {
+					base->SDATACTRL |= I3C_SDATACTRL_FLUSHTB_MASK;
+				}
 				base->SSTATUS = I3C_SSTATUS_MATCHED_MASK;
 				base->SINTSET = I3C_SINTSET_MATCHED_MASK;
 				base->SINTCLR = I3C_SINTSET_TXSEND_MASK;
@@ -2185,9 +2198,26 @@ static void ls_i3c_target_isr(const struct device *dev)
 					base->SERRWARN = base->SERRWARN;
 				}
 				data->state = LS_I3C_OP_STATE_IDLE;
-				/* Notify upper layer a STOP condition received */
-				if ((target_cb != NULL) && (target_cb->stop_cb != NULL)) {
-					target_cb->stop_cb(data->target_config);
+				if (ibi_done) {
+					/* IBI/HJ 终态 STOP：不上抛 stop_cb。
+					 * ACK 时硬件已把 SCTRL.EVENT 清回 0，NACK 时
+					 * 仍为 1（会持续重试），统一清一次止血；
+					 * SSTATUS.EVENT 的 W1C 同时清掉 EVDET。 */
+					uint32_t ctrl = base->SCTRL;
+
+					ctrl &= ~I3C_SCTRL_EVENT_MASK;
+					base->SCTRL = ctrl;
+					base->SSTATUS = I3C_SSTATUS_EVENT_MASK;
+					data->ibi_status =
+						(evdet == STATUS_EVDET_REQ_SENT_ACKED) ?
+						0 : -EIO;
+					k_sem_give(&data->target_event_lock_sem);
+				} else {
+					/* Notify upper layer a STOP condition received */
+					if ((target_cb != NULL) &&
+					    (target_cb->stop_cb != NULL)) {
+						target_cb->stop_cb(data->target_config);
+					}
 				}
 			}
 
@@ -2318,28 +2348,6 @@ static void ls_i3c_target_isr(const struct device *dev)
 		 * 电平触发会形成中断风暴。按 CHANDLED 同款模式 W1C 清掉。 */
 		if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_DACHG_MASK)) {
 			base->SSTATUS = I3C_SSTATUS_DACHG_MASK;
-		}
-
-		/* Event requested. IBI, hot-join, bus control.
-		 * IBI/HJ 请求的统一终态处理：先写结果、恢复状态机，最后 give 唤醒
-		 * ibi_raise 中等待的线程（顺序保证 take 返回时 ibi_status 已生效）。 */
-		if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_EVENT_MASK)) {
-			uint32_t evdet = (base->SSTATUS & I3C_SSTATUS_EVDET_MASK) >>
-					 I3C_SSTATUS_EVDET_POS;
-
-			base->SSTATUS = I3C_SSTATUS_EVENT_MASK;
-
-			if (evdet == STATUS_EVDET_REQ_SENT_ACKED) {
-				data->ibi_status = 0;
-				data->state = LS_I3C_OP_STATE_IDLE;
-				k_sem_give(&data->target_event_lock_sem);
-			} else if (evdet == STATUS_EVDET_REQ_SENT_NACKED) {
-				data->ibi_status = -EIO;
-				data->state = LS_I3C_OP_STATE_IDLE;
-				k_sem_give(&data->target_event_lock_sem);
-			}
-			/* STATUS_EVDET_REQ_NOT_SENT 为中间态（请求等待总线仲裁），继续
-			 * 等待终态事件；ibi_raise 的 take 带超时兜底，不会永久阻塞 */
 		}
 
 		if (I3C_CHECK_FLAG(base->SINTMASKED, I3C_SINTMASK_DACHG_MASK)) {
@@ -2764,13 +2772,28 @@ static int ls_i3c_target_ibi_raise(const struct device *dev, struct i3c_ibi *req
 		/* 发起 IBI，等待 ISR 上报终态（ACK/NACK），超时兜底防死锁 */
 		base->SCTRL = ctrlValue;
 		if (k_sem_take(&data->target_event_lock_sem, I3C_IBI_COMPLETE_TIMEOUT) != 0) {
+			uint32_t evdet = (base->SSTATUS & I3C_SSTATUS_EVDET_MASK) >>
+					 I3C_SSTATUS_EVDET_POS;
+			int ret_timeout;
+
+			/* 终态可能已到但 STOP 没来：先看 EVDET 再判超时。 */
+			if (evdet == STATUS_EVDET_REQ_SENT_ACKED) {
+				ret_timeout = 0;
+			} else if (evdet == STATUS_EVDET_REQ_SENT_NACKED) {
+				ret_timeout = -EIO;
+			} else {
+				ret_timeout = -ETIMEDOUT;
+			}
 			ctrlValue = base->SCTRL;
 			ctrlValue &= ~I3C_SCTRL_EVENT_MASK;
 			base->SCTRL = ctrlValue;
+			base->SSTATUS = I3C_SSTATUS_EVENT_MASK;
 			data->state = LS_I3C_OP_STATE_IDLE;
 			k_mutex_unlock(&data->lock);
-			LOG_ERR("%s: IBI complete timeout", __func__);
-			return -ETIMEDOUT;
+			if (ret_timeout == -ETIMEDOUT) {
+				LOG_ERR("%s: IBI complete timeout", __func__);
+			}
+			return ret_timeout;
 		}
 		ret = data->ibi_status;
 		k_mutex_unlock(&data->lock);
@@ -2804,13 +2827,28 @@ static int ls_i3c_target_ibi_raise(const struct device *dev, struct i3c_ibi *req
 
 		base->SCTRL = ctrlValue;
 		if (k_sem_take(&data->target_event_lock_sem, I3C_IBI_COMPLETE_TIMEOUT) != 0) {
+			uint32_t evdet = (base->SSTATUS & I3C_SSTATUS_EVDET_MASK) >>
+					 I3C_SSTATUS_EVDET_POS;
+			int ret_timeout;
+
+			/* 终态可能已到但 STOP 没来：先看 EVDET 再判超时。 */
+			if (evdet == STATUS_EVDET_REQ_SENT_ACKED) {
+				ret_timeout = 0;
+			} else if (evdet == STATUS_EVDET_REQ_SENT_NACKED) {
+				ret_timeout = -EIO;
+			} else {
+				ret_timeout = -ETIMEDOUT;
+			}
 			ctrlValue = base->SCTRL;
 			ctrlValue &= ~I3C_SCTRL_EVENT_MASK;
 			base->SCTRL = ctrlValue;
+			base->SSTATUS = I3C_SSTATUS_EVENT_MASK;
 			data->state = LS_I3C_OP_STATE_IDLE;
 			k_mutex_unlock(&data->lock);
-			LOG_ERR("%s: hotjoin complete timeout", __func__);
-			return -ETIMEDOUT;
+			if (ret_timeout == -ETIMEDOUT) {
+				LOG_ERR("%s: hotjoin complete timeout", __func__);
+			}
+			return ret_timeout;
 		}
 		ret = data->ibi_status;
 		k_mutex_unlock(&data->lock);
