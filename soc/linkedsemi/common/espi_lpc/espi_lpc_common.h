@@ -171,6 +171,7 @@ struct espi_lpc_ls_data {
             uint32_t serirq_edge_mask;
         }lpc;
     }u;
+    uint32_t espi_reset_cnt;
 };
 
 #define VUART_FIFO_SIZE 16

@@ -3880,11 +3880,6 @@
             &rgmii2_rxd3_pt02
 
 &eth1 {
-    pinctrl-0 = <>;
-    pinctrl-names = "default";
-};
-
-&mdio1 {
     pinctrl-0 = <
         PINCTRL_RGMII1
 
@@ -3896,12 +3891,12 @@
     pinctrl-names = "default";
 };
 
-&eth2 {
+&mdio1 {
     pinctrl-0 = <>;
     pinctrl-names = "default";
 };
 
-&mdio2 {
+&eth2 {
     pinctrl-0 = <
         PINCTRL_RGMII2
 
@@ -3910,6 +3905,11 @@
         // &rgmii2_mdc_pk06
         // &rgmii2_mdio_pk07
     >;
+    pinctrl-names = "default";
+};
+
+&mdio2 {
+    pinctrl-0 = <>;
     pinctrl-names = "default";
 };
 

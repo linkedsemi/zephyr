@@ -228,6 +228,9 @@ config MDIO_RESET_MAC
 	bool
 	default y
 
+config ETH_DWC_ETHER_TX_HW_CHECKSUM
+	default n
+
 config NETWORKING_AUTO_INIT
 	bool "NETWORKING_AUTO_INIT"
 	default y
@@ -445,22 +448,6 @@ config FORCE_CLOCK_HSI
 	bool "FORCE_CLOCK_HSI(25MHz)"
 	default n
 
-config SHA256_CLOCK_RESET
-	bool "SHA256_CLOCK_RESET"
-	default n
-
-config SHA512_CLOCK_RESET
-	bool "SHA512_CLOCK_RESET"
-	default n
-
-config SM4_CLOCK_RESET
-	bool "SM4_CLOCK_RESET"
-	default n
-
-config AES_CLOCK_RESET
-	bool "AES_CLOCK_RESET"
-	default n
-
 config VENDER_DEFINE_DMA_DW_LLI_POOL
 	bool "VENDER_DEFINE_DMA_DW_LLI_POOL"
 	default y
@@ -530,5 +517,8 @@ config SOC_LSQSH_SHELL
 	bool "SOC_LSQSH_SHELL"
 	depends on SHELL
 	default n
+
+config UART_NS16550_DW8250_DW_APB
+	default y
 
 endif

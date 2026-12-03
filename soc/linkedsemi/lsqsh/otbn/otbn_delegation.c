@@ -35,14 +35,26 @@ LOG_MODULE_REGISTER(mbedtls_otbn_mbox, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
 
 /* Both cores share SRAM, so the mbox carries pointers. Keep every exchange
  * point greppable: families must not call sys_cache_* on delegated buffers
- * directly. */
+ * directly.
+ *
+ * The controller works on whole lines and rounds a range outwards, so an
+ * unaligned start also touches the line before it: flushing would write that
+ * neighbour back (harmless), invalidating would drop it. The bus does not
+ * copy, so alignment is the caller's contract: every payload buffer must be
+ * declared __aligned(CONFIG_DCACHE_LINE_SIZE). The families already do that;
+ * a caller that breaks it is caught here in debug builds instead of losing a
+ * neighbouring line silently. */
 void otbn_deleg_cache_flush(void *addr, size_t size)
 {
+	__ASSERT_NO_MSG(IS_ALIGNED((uintptr_t)addr, CONFIG_DCACHE_LINE_SIZE));
+
 	sys_cache_data_flush_range(addr, size);
 }
 
 void otbn_deleg_cache_invd(void *addr, size_t size)
 {
+	__ASSERT_NO_MSG(IS_ALIGNED((uintptr_t)addr, CONFIG_DCACHE_LINE_SIZE));
+
 	sys_cache_data_invd_range(addr, size);
 }
 
@@ -60,6 +72,43 @@ static struct k_sem client_sem;
 static struct k_sem client_reply_sem;
 static struct otbn_delegate_params recive_params;
 static uint8_t client_seq;
+
+/* Payload staging shared by every family. Static and reused on purpose: a
+ * request is answered before the caller releases it, and acquire() serializes
+ * callers, so one buffer is enough and its slots stay line aligned. */
+BUILD_ASSERT(IS_POWER_OF_TWO(CONFIG_DCACHE_LINE_SIZE) &&
+	     (OTBN_DELEG_STAGE_SLOT_BYTES % CONFIG_DCACHE_LINE_SIZE) == 0,
+	     "staging slots must be whole cache lines");
+
+static struct otbn_deleg_stage stage_buf __aligned(CONFIG_DCACHE_LINE_SIZE);
+static K_MUTEX_DEFINE(stage_mutex);
+
+struct otbn_deleg_stage *otbn_deleg_stage_acquire(void)
+{
+	/* K_FOREVER only fails when this thread already holds the mutex (a
+	 * recursive lock, -EDEADLK). The inner call would reuse the slots the
+	 * outer one is still filling, so report it instead of corrupting both. */
+	if (k_mutex_lock(&stage_mutex, K_FOREVER) != 0) {
+		return NULL;
+	}
+
+	return &stage_buf;
+}
+
+void otbn_deleg_stage_release(void)
+{
+	k_mutex_unlock(&stage_mutex);
+}
+
+void otbn_deleg_stage_wipe(void)
+{
+	/* Volatile so the compiler cannot drop a wipe the program never reads. */
+	volatile uint8_t *p = (volatile uint8_t *)&stage_buf;
+
+	for (size_t i = 0; i < sizeof(stage_buf); i++) {
+		p[i] = 0;
+	}
+}
 
 static void client_mbox_handler(const struct otbn_delegate_params *param)
 {
@@ -172,12 +221,12 @@ static struct mbox_dt_spec otbn_deleg_server =
  *    not cover that, and running the handlers there ended in a kernel panic on
  *    the first delegated ECDSA signing request.
  */
-#if defined(CONFIG_MBEDTLS_LINKEDSEMI_OTBN_RSA_MBOX) && \
-	defined(CONFIG_MBEDTLS_RSA_LINKEDSEMI_OTBN_ALT)
+/* Both families now need the larger stack.  The ECDSA handlers call the
+ * mbedtls ALT, which runs the software scheme layer on top of the OTBN point
+ * operations (scalar arithmetic + safegcd inversion) instead of a single
+ * firmware call; the old ECDSA-only high-water mark of 908 B no longer
+ * bounds it.  Keep the same 3072 B used by the RSA path. */
 #define OTBN_DELEG_SERVER_STACK_SIZE 3072
-#else
-#define OTBN_DELEG_SERVER_STACK_SIZE 2048
-#endif
 #define OTBN_DELEG_SERVER_PRIORITY   K_PRIO_PREEMPT(2)
 
 /* Statically initialised so the thread below can block on it before

@@ -20,6 +20,16 @@ config ESPI_LPC_HOST_VUART
     help
         Enable Host-side VUART
 
+config HOST_VUART_LOCAL_ONLY
+    bool "Linkedsemi ESPI/LPC HOST VUART local only"
+    default n
+    depends on ESPI_LPC_HOST_VUART
+
+    help
+        Do not exchange data with the peer (BMC side). The host VUART only
+        accesses the local UART hardware, without shared FIFO and host-BMC
+        message exchange.
+
 config ESPI_LPC_HOST_KCS
     bool "Linkedsemi ESPI/LPC HOST KCS"
     default y
@@ -42,6 +52,61 @@ config ESPI_LPC_SIO
     depends on DT_HAS_LINKEDSEMI_LS_SIO_ENABLED
     help
         Enable Linkedsemi ESPI/LPC sio driver.
+
+        This is the configuration port only: the 0x2E index register, the
+        0x2F data register and the logical device selector. Functional
+        logical devices register themselves through sio_register_ldn()
+        and live in their own driver.
+
+config ESPI_LPC_SIO_INIT_PRIORITY
+    int "Linkedsemi ESPI/LPC sio driver initialization priority"
+    default KERNEL_INIT_PRIORITY_DEVICE
+    depends on ESPI_LPC_SIO
+    help
+        Logical devices reference the sio node, so they initialize after
+        this driver. This value must stay ahead of every one of them.
+
+config ESPI_LPC_SIO_FLASH_PROG
+    bool "Linkedsemi SIO logical device for external SPI NOR programming"
+    default n
+    depends on ESPI_LPC_SIO
+    depends on DT_HAS_LINKEDSEMI_LS_SIO_FLASH_PROG_ENABLED
+    depends on FLASH
+    depends on FLASH_PAGE_LAYOUT
+    help
+        Expose the SPI NOR attached to the BMC to the eSPI host through a
+        Super I/O logical device, reached from the 0x2E/0x2F index and data
+        ports of the sio controller.
+
+        The host programs offset and length as little endian 32-bit
+        values, issues READ, WRITE, or ERASE, and moves payload one byte
+        at a time through the data port. Payload is staged in a 4 KiB
+        buffer and committed to the flash from the system work queue,
+        because the flash driver sleeps while it waits for the write in
+        progress bit and the port accesses run in interrupt context.
+
+config ESPI_LPC_SIO_FLASH_PROG_INIT_PRIORITY
+    int "Linkedsemi SIO flash programming device initialization priority"
+    default 90
+    depends on ESPI_LPC_SIO_FLASH_PROG
+    help
+        The device references both the sio controller and the flash it
+        forwards to, so it initializes after both. The SPI NOR driver
+        defaults to 80.
+
+config ESPI_LPC_SIO_FLASH_PROG_SECTOR_SIZE
+    int "Smallest erasable unit reported to the eSPI host"
+    default 4096
+    depends on ESPI_LPC_SIO_FLASH_PROG
+    help
+        Size of the smallest region flash_erase() accepts, reported to the
+        host through the sector size register. The host aligns every erase
+        range to this value.
+
+        This cannot be read back from the flash driver: its page layout
+        reports the logical layout page, which is 64 KiB by default and is
+        not what the host may ask to erase. Set this to the sector erase
+        size of the part, 4 KiB for the usual Winbond and Puya devices.
 
 config ESPI_LPC_HOST_MMBI
     bool "Linkedsemi ESPI/LPC mmbi driver"

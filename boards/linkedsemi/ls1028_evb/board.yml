@@ -1,0 +1,8 @@
+board:
+  name: ls1028_evb
+  full_name: LinkSemi LS1028 Evaluation Board
+  vendor: linkedsemi
+  socs:
+  - name: lsqsh
+  revision:
+    format: custom

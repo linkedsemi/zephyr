@@ -21,9 +21,9 @@
 		};
     };
 
-    sram0: memory@1000006c{
+    sram0: memory@10000080{
         compatible = "mmio-sram";
-        reg = <0x1000006c 0x1fc00>;
+        reg = <0x10000080 0x1fbf0>;
     };
 
     espivw_shmem: memory@1001fc70 {
@@ -258,6 +258,13 @@
                     compatible = "linkedsemi,ls-sio";
                     port = <0x2e>;
                     status = "disabled";
+
+                    sio_flash_prog: flash-prog {
+                        compatible = "linkedsemi,ls-sio-flash-prog";
+                        ldn = <0x46>;
+                        sio = <&sio>;
+                        status = "disabled";
+                    };
                 };
             };
 
@@ -368,7 +375,7 @@
 			interrupts = <56 3>;
 			clock-frequency = <144000000>;
             max-xfer-size = <32>;
-			status = "okay";
+			status = "disabled";
 		};
 
         spi2: spi@40087400 {

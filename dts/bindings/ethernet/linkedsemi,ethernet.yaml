@@ -24,7 +24,28 @@ properties:
     description: |
       mac internal rx clock delay
 
-  mdio-handle:
+  snps,clk-csr:
+    type: int
+    description: |
+      Value programmed into the MAC MDIO Address CR field. When present the
+      MDIO clock divider is taken from it directly instead of being derived
+      from the MAC CSR clock rate, so it has to agree with the clock-frequency
+      of the mdio child node.
+
+      The MDC frequency is the CSR clock divided by the selected divisor:
+      0 = /42, 1 = /62, 2 = /16, 3 = /26, 4 = /102, 5 = /124, 6 = /204, 7 = /324.
+      With a 300 MHz CSR clock, 5 gives 2.42 MHz, the fastest MDC that stays
+      under the 2.5 MHz limit from IEEE 802.3.
+
+  snps,perfect-filter-entries:
+    type: int
+    default: 1
+    description: |
+      Number of MAC address (perfect) filter entries the hardware provides,
+      including entry 0 which holds the station address. The LSQSH MAC only
+      has the station address entry.
+
+  phy-handle:
     type: phandle
     description: |
-      Specifies a reference to a node representing a MDIO device.
+      Reference to the PHY connected to this MAC.

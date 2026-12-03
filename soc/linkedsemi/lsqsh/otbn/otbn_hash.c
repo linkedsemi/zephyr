@@ -5,6 +5,8 @@
 #include "ls_otbn_config.h"
 #include "ls_hal_otbn.h"
 
+/* Session wait follows the single OTBN request timeout knob (ms -> s). */
+
 /* Compile-time layout checks: all members used for DMEM I/O must be
  * 4-byte aligned so they can be passed to ls_otbn_dmem_write/read. */
 _Static_assert(sizeof(otbn_hash_algo_t) == 4,
@@ -547,7 +549,7 @@ int otbn_hash_update(otbn_hash_ctx_t *ctx, const uint8_t *data, uint32_t len)
         return 0;
     }
 
-    int ret = ls_otbn_session_acquire(ctx->firmware_id, 10);
+    int ret = ls_otbn_session_acquire_default(ctx->firmware_id);
     if (ret) return ret;
 
     ret = load_firmware(ctx);
@@ -687,7 +689,7 @@ int otbn_hash_final(otbn_hash_ctx_t *ctx, uint8_t *digest)
         return -EINVAL;
     }
 
-    int ret = ls_otbn_session_acquire(ctx->firmware_id, 10);
+    int ret = ls_otbn_session_acquire_default(ctx->firmware_id);
     if (ret) return ret;
 
     ret = load_firmware(ctx);
@@ -843,7 +845,7 @@ int otbn_hash_transform(otbn_hash_ctx_t *ctx, const uint8_t *data)
         return -EINVAL;
     }
 
-    ret = ls_otbn_session_acquire(ctx->firmware_id, 10);
+    ret = ls_otbn_session_acquire_default(ctx->firmware_id);
     if (ret) {
         return ret;
     }
