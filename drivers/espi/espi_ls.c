@@ -221,12 +221,13 @@ static void espi_reg_init(const struct device *dev)
 
 static int espi_reset(const struct device *dev, const char *src)
 {
-	const struct espi_lpc_ls_config *dev_config = dev->config;
 	struct espi_lpc_ls_data *data = dev->data;
-	int ret = 0;
 
 	LOG_INF("espi reset #%u (%s)", ++data->espi_reset_cnt, src);
 #if defined(CONFIG_RESET)
+	const struct espi_lpc_ls_config *dev_config = dev->config;
+	int ret;
+
 	if (dev_config->reset.dev != NULL) {
 		if (!device_is_ready(dev_config->reset.dev)) {
 			LOG_ERR("Reset controller device is not ready");

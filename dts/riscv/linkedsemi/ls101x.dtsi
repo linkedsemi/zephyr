@@ -258,6 +258,13 @@
                     compatible = "linkedsemi,ls-sio";
                     port = <0x2e>;
                     status = "disabled";
+
+                    sio_flash_prog: flash-prog {
+                        compatible = "linkedsemi,ls-sio-flash-prog";
+                        ldn = <0x46>;
+                        sio = <&sio>;
+                        status = "disabled";
+                    };
                 };
             };
 
