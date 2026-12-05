@@ -24,6 +24,20 @@
         input-enable;
     };
 
+    /* Disable states required */
+    /omit-if-no-ref/pn03_disabled: pn03_disabled {
+        pinmux = <PN03>;
+    };
+    /omit-if-no-ref/pn04_disabled: pn04_disabled {
+        pinmux = <PN04>;
+    };
+    /omit-if-no-ref/pn13_disabled: pn13_disabled {
+        pinmux = <PN13>;
+    };
+    /omit-if-no-ref/pn14_disabled: pn14_disabled {
+        pinmux = <PN14>;
+    };
+
     /omit-if-no-ref/uart4_tx_pa12: uart4_tx_pa12 {
         pinmux = <UART4_TXD_FUNC4_PA12_PINMUX>;
     };
@@ -297,12 +311,14 @@
 
 &uart1 {
     pinctrl-0 = <&uart1_tx_pn04 &uart1_rx_pn03>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pn03_disabled &pn04_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &uart3 {
     pinctrl-0 = <&uart3_tx_pn04 &uart3_rx_pn03>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pn03_disabled &pn04_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &uart4 {
@@ -505,6 +521,30 @@
 
 &uart5 {
     pinctrl-0 = <&uart5_tx_pn14 &uart5_rx_pn13>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pn13_disabled &pn14_disabled>;
+    pinctrl-names = "default", "disable";
+};
+
+/* USB1 alternate pins: PC00/PC01*/
+&pinctrl {
+    /omit-if-no-ref/usb1_dp_pc00: usb1_dp_pc00 {
+        pinmux = <USB1_DP_FUNC1_IDX24_PINMUX_PC(00)>;
+        input-enable;
+    };
+    /omit-if-no-ref/usb1_dn_pc01: usb1_dn_pc01 {
+        pinmux = <USB1_DM_FUNC1_IDX25_PINMUX_PC(01)>;
+        input-enable;
+    };
+
+    /omit-if-no-ref/usb1_dp_gpio_pc00: usb1_dp_gpio_pc00 {
+        pinmux = <PC00>;
+        gpio;
+        output-enable;
+    };
+    /omit-if-no-ref/usb1_dm_gpio_pc01: usb1_dm_gpio_pc01 {
+        pinmux = <PC01>;
+        gpio;
+        output-enable;
+    };
 };
 
