@@ -37,6 +37,16 @@ struct mctp_binding_i3c_target {
 	struct mctp_pktbuf *rx_pkt;
 	uint8_t tx_storage[MCTP_PKTBUF_SIZE(MCTP_I3C_MAX_PKT_SIZE)] PKTBUF_STORAGE_ALIGN;
 	uint8_t tx_ptr;
+	/* PEC byte appended after the packet. read_processed hands it out once
+	 * the payload is exhausted. Written from tx, read from the target callback.
+	 */
+	volatile uint8_t tx_pec;
+#ifdef CONFIG_I3C_USE_IBI
+	/* Raising IBI itself produces a STOP. That STOP is not the private-read
+	 * completion, so stop_cb must not release tx_pkt. Cleared on that STOP.
+	 */
+	volatile uint8_t ibi_stop_flag;
+#endif
 	/** @endcond INTERNAL_HIDDEN */
 };
 

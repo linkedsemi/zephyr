@@ -434,7 +434,16 @@ static int ls_i3c_configure(const struct device *dev, enum i3c_config_type type,
 	if (type == I3C_CONFIG_CONTROLLER) {
 		struct i3c_config_controller *cntlr_cfg = config;
 
-		if ((cntlr_cfg->scl.i2c == 0U) || (cntlr_cfg->scl.i3c == 0U)) {
+		/* i2c == 0 is a pure I3C bus. i3c_bus_init() always re-applies the
+		 * controller config before RSTDAA/DAA; rejecting that case skips
+		 * every CCC, so SCL never toggles and later private transfers
+		 * also return before the wire because dynamic_addr stays 0.
+		 */
+		if (cntlr_cfg->scl.i3c == 0U) {
+			ret = -EINVAL;
+			goto out;
+		}
+		if ((cntlr_cfg->scl.i2c == 0U) && (dev_config->common.dev_list.num_i2c > 0U)) {
 			ret = -EINVAL;
 			goto out;
 		}
@@ -472,6 +481,8 @@ out:
 static int ls_i3c_config_get(const struct device *dev, enum i3c_config_type type, void *config)
 {
 	struct ls_i3c_data *data = dev->data;
+	const struct ls_i3c_config *dev_config = dev->config;
+	I3C_TypeDef *base = dev_config->base;
 
 	if (config == NULL) {
 		return -EINVAL;
@@ -479,11 +490,21 @@ static int ls_i3c_config_get(const struct device *dev, enum i3c_config_type type
 
 	if (type == I3C_CONFIG_CONTROLLER) {
 		(void)memcpy(config, &data->common.ctrl_config, sizeof(data->common.ctrl_config));
-	}else
-	{
-		(void)memcpy(config, &data->config_target, sizeof(data->config_target));
+	} else {
+		struct i3c_config_target *tgt = config;
+
+		(void)memcpy(tgt, &data->config_target, sizeof(data->config_target));
+		/* Live DA from HW — software cache may be stale if DACHG was missed. */
+		if (base->SDYNADDR & I3C_SDYNADDR_DAVALID_MASK) {
+			tgt->dynamic_addr = (base->SDYNADDR & I3C_SDYNADDR_DADDR_MASK) >>
+					    I3C_SDYNADDR_DADDR_POS;
+			data->config_target.dynamic_addr = tgt->dynamic_addr;
+		} else {
+			tgt->dynamic_addr = 0;
+			data->config_target.dynamic_addr = 0;
+		}
 	}
-	
+
 	return 0;
 }
 
@@ -1302,10 +1323,27 @@ static int ls_i3c_do_daa(const struct device *dev)
 					"list, given dynamic address 0x%02x",
 					dev->name, vendor_id, part_no, dyn_addr);
 			} else {
+				int aret;
+
 				/* Update target descriptor */
 				target->dynamic_addr = dyn_addr;
 				target->bcr = rx_buf[6];
 				target->dcr = rx_buf[7];
+
+				/* IBI 查找走 attached_dev 链表。只写 dynamic_addr
+				 * 时，已分配地址的设备（例如 0x32）仍会被 ISR
+				 * 当成未知设备。attach 会检查槽位是否空闲，所以
+				 * 必须放在下面的 mark 之前。 */
+				aret = i3c_attach_i3c_device(target);
+				if (aret != 0 && aret != -EALREADY) {
+					/* 不能 goto out_daa：8 字 PID 已经收进 FIFO，
+					 * 控制器还在等地址字节。这里退出就写不进
+					 * dyn_addr<<1，这一轮 ENTDAA 会拖到超时，
+					 * 后面的设备也分配不到地址。挂不上只影响
+					 * IBI 查找，地址仍要写到总线上。 */
+					LOG_ERR("%s: attach PID 0x%04x%08x addr 0x%02x failed: %d",
+						dev->name, vendor_id, part_no, dyn_addr, aret);
+				}
 			}
 
 			/* Mark the address as I3C device */

@@ -216,7 +216,7 @@ int mctp_i3c_controller_start(struct mctp_binding *binding)
 
 		LOG_INF("Enabling IBI for TARGET %p PID %llx BCR %x",
 			b->endpoint_i3c_devs[i],
-			b->endpoint_i3c_devs[i]->pid,
+			(uint64_t)b->endpoint_i3c_devs[i]->pid,
 			b->endpoint_i3c_devs[i]->bcr);
 		/* Assign the callback before enabling IBI to avoid a race where
 		 * the target raises an IBI between i3c_ibi_enable() and the

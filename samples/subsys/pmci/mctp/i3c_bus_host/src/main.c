@@ -49,7 +49,7 @@ int main(void)
 			if (rc != 0) {
 				LOG_WRN("Failed to send message \"ping\" to i3c pid %llu, "
 					"endpoint %u, errno %d\n",
-					mctp_i3c_ctrl.endpoint_i3c_devs[i]->pid,
+					(uint64_t)mctp_i3c_ctrl.endpoint_i3c_devs[i]->pid,
 					mctp_i3c_ctrl.endpoint_ids[i], rc);
 			}
 			k_msleep(1000);
