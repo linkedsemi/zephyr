@@ -1,0 +1,48 @@
+#include "lsqsh_pinctrl_pfr_tpm.dtsi"
+
+#define SRAM_SIZE         DT_SIZE_K(896)   /* 0x10000000 .. 0x100E0000 */
+#define PFR_TPM_SIZE      DT_SIZE_K(52)
+#define APP_RESERVED_SIZE DT_SIZE_K(32)
+
+&chosen {
+    /*
+     * CPU1 的 boot_cpu2() 会把这个镜像从 flash 拷到 SRAM。
+     * 镜像头里的 exe_addr 来自 CONFIG_FLASH_BASE_ADDRESS，必须是非 0 的
+     * 0x10000000，CPU1 才知道往哪里拷；所以这里选 &sram 作为 flash 节点。
+     */
+    zephyr,flash = &sram;
+    zephyr,sram = &sram;
+};
+
+/delete-node/ &share_memory;
+/delete-node/ &mbox_memory;
+
+&soc {
+    /delete-node/ memory@10000000;
+    sram: memory@10000000 {
+        compatible = "mmio-sram";
+        reg = <0x10000000 SRAM_SIZE>;
+    };
+
+    app_mem_reserved: memory@100f4000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100f4000 APP_RESERVED_SIZE>;
+        zephyr,memory-region = "APP_MEM_RESERVED";
+    };
+
+    share_memory: memory@100fc000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100fc000 DT_SIZE_K(4)>;
+        zephyr,memory-region = "SHMEM";
+    };
+
+    mbox_memory: memory@100fd000 {
+        compatible = "zephyr,memory-region", "mmio-sram";
+        reg = <0x100fd000 DT_SIZE_K(4)>;
+        zephyr,memory-region = "MBOX";
+    };
+};
+
+&pfr_tpm {
+    reg = <0x100e7000 PFR_TPM_SIZE>;
+};

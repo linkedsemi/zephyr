@@ -48,4 +48,8 @@ endif()
 
 # Common OTBN source files
 zephyr_library_sources_ifdef(CONFIG_LINKEDSEMI_OTBN otbn_common.c otbn_hash.c otbn_ecc.c otbn_pointops.c)
+# Software scheme layer (ECDSA/SM2/ECSchorr sign+verify) over the OTBN point
+# operations, plus the small SHA-2 used by ECSchnorr.
+zephyr_library_sources_ifdef(CONFIG_LINKEDSEMI_OTBN
+                             otbn_bn_mod.c otbn_safegcd.c otbn_sha2.c otbn_ecc_scheme.c)
 zephyr_library_sources_ifdef(CONFIG_LS_OTBN_RSA_KEYGEN otbn_rsa_keygen.c)

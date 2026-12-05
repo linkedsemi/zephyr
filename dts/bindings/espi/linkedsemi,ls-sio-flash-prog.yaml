@@ -1,0 +1,30 @@
+description: Linkedsemi SIO logical device exposing the BMC SPI NOR to the host
+
+compatible: "linkedsemi,ls-sio-flash-prog"
+
+include: [base.yaml]
+
+properties:
+  ldn:
+    type: int
+    required: true
+    description: |
+      Logical device number this device answers on, matching the index
+      written to the 0x07 register by the host. 0x46 is the value the
+      tooling in this project uses.
+
+  sio:
+    type: phandle
+    required: true
+    description: |
+      SIO controller this logical device answers on. The device registers
+      itself through sio_register_ldn() and is reached through that
+      controller's 0x2E/0x2F index and data ports.
+
+  ext-flash:
+    type: phandle
+    required: false
+    description: |
+      SPI NOR to expose. When absent, or when the flash fails to probe,
+      the logical device stays reachable and every command reports ENODEV
+      through the error register.

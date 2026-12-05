@@ -170,10 +170,10 @@ static int linkedsemi_sdhci_get_host_props(const struct device *dev, struct sdhc
     props->host_caps.high_spd_support = false;
     props->host_caps.suspend_res_support = true;
     props->host_caps.vol_180_support = true;
-    props->host_caps.bus_4_bit_support = true;
+    props->bus_4_bit_support = true;
     props->host_caps.bus_8_bit_support = true;
-    props->host_caps.hs200_support = true;
-    props->host_caps.hs400_support = false;
+    props->hs200_support = true;
+    props->hs400_support = false;
     props->max_current_330 = 1024;
 
     return 0;

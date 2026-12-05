@@ -1,0 +1,3 @@
+config BOARD_LS1028_EVB
+    select SOC_LSQSH
+

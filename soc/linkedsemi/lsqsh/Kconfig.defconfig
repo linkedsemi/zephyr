@@ -228,6 +228,9 @@ config MDIO_RESET_MAC
 	bool
 	default y
 
+config ETH_DWC_ETHER_TX_HW_CHECKSUM
+	default n
+
 config NETWORKING_AUTO_INIT
 	bool "NETWORKING_AUTO_INIT"
 	default y
@@ -514,5 +517,8 @@ config SOC_LSQSH_SHELL
 	bool "SOC_LSQSH_SHELL"
 	depends on SHELL
 	default n
+
+config UART_NS16550_DW8250_DW_APB
+	default y
 
 endif

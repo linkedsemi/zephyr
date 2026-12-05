@@ -11,6 +11,7 @@
 
 &chosen {
     zephyr,flash = &flash1;
+    zephyr,flash-controller = &qspi1;
     zephyr,console = &uart4;
     zephyr,shell-uart = &uart4;
     zephyr,sram = &sram;
@@ -57,6 +58,12 @@
         initiator = <0>;
         #mbox-cells = <5>;
 
+        /*
+         * The mbox children must be declared in strictly ascending order
+         * of their channel number (the first cell of mboxes). The driver
+         * lays out the shared FIFO regions in child declaration order, so
+         * both core images must list the same channels in the same order.
+         */
         mbox_consumer_qspi1: mbox-consumer_qspi1 {
             compatible = "vnd,mbox-consumer";
             mboxes = <&mbox 0 24 2 24 2>;
@@ -88,6 +95,14 @@
         };
     };
 
+    qspi1: qspi@40000000 {
+        compatible = "linkedsemi,ls-flash-delegation-client";
+        reg = <0x40000000 0x400>;
+        #address-cells = <1>;
+        #size-cells = <1>;
+        interrupts = <3 3>;
+        mbox = <&mbox_consumer_qspi1>;
+    };
 };
 
 &eth1 {
@@ -130,6 +145,9 @@
 };
 
 &uart4 {
+    pinctrl-0 = <&uart4_tx_pa12 &uart4_rx_pa13>;
+    pinctrl-1 = <&pa12_disabled &pa13_disabled>;
+    pinctrl-names = "default", "disable";
     current-speed = <115200>;
     status = "okay";
 };

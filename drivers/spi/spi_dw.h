@@ -62,13 +62,6 @@ struct spi_dw_config {
 	uint16_t fifo_depth;
 	bool serial_target;
 	uint8_t max_xfer_size;
-#ifdef CONFIG_PINCTRL
-	const struct pinctrl_dev_config *pcfg;
-#endif
-#if defined(CONFIG_CLOCK_CONTROL)
-	const struct device *clk_dev;
-	const clock_control_subsys_t clk_id;
-#endif
 	spi_dw_read_t read_func;
 	spi_dw_write_t write_func;
 	spi_dw_set_bit_t set_bit_func;
@@ -399,13 +392,11 @@ DEFINE_MM_REG_READ(rxflr, DW_SPI_REG_RXFLR, 32)
 #ifdef CONFIG_SPI_DW_ACCESS_WORD_ONLY
 DEFINE_MM_REG_WRITE(baudr, DW_SPI_REG_BAUDR, 32)
 DEFINE_MM_REG_WRITE(imr, DW_SPI_REG_IMR, 32)
-DEFINE_MM_REG_WRITE(rx_sample_dly, DW_SPI_REG_RX_SAMPLE_DLY, 32)
 DEFINE_MM_REG_READ(imr, DW_SPI_REG_IMR, 32)
 DEFINE_MM_REG_READ(isr, DW_SPI_REG_ISR, 32)
 #else
 DEFINE_MM_REG_WRITE(baudr, DW_SPI_REG_BAUDR, 16)
 DEFINE_MM_REG_WRITE(imr, DW_SPI_REG_IMR, 8)
-DEFINE_MM_REG_WRITE(rx_sample_dly, DW_SPI_REG_RX_SAMPLE_DLY, 8)
 DEFINE_MM_REG_READ(imr, DW_SPI_REG_IMR, 8)
 DEFINE_MM_REG_READ(isr, DW_SPI_REG_ISR, 8)
 #endif
