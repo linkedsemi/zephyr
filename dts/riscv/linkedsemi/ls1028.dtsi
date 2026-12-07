@@ -59,13 +59,13 @@
 /delete-node/ &sgpiom2;   /* 0x40097400 no_use */
 
 /*
- * eSPI/LPC/virtual-UART/PCC/MMBI : 0x40044000-0x40048fff is
- * no_use.
- * Note that host_vuart1 shares 0x40087800 with the
- * real UART3, so it must not stay enabled either.
+ * eSPI/LPC/PCC/MMBI: 0x40044000-0x40048fff is no_use in the manual.
+ * host_vuart1 shares 0x40087800 with the real UART3, so delete it.
+ * Keep host_bmc_container_vuart1 (disabled) so vuart1/uart_agent remain
+ * available for applications that enable them.
  */
 /delete-node/ &host_bmc_container_espi1;
-/delete-node/ &host_bmc_container_vuart1;
+/delete-node/ &host_vuart1;
 /delete-node/ &host_bmc_container_pcc1;
 /delete-node/ &host_bmc_container_mmbi1;
 /delete-node/ &espi2;

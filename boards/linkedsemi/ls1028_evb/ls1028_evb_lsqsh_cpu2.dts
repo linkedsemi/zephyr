@@ -114,10 +114,6 @@
     status = "okay";
 };
 
-&psram {
-    status = "okay";
-};
-
 &gpioa {
     status = "okay";
 };

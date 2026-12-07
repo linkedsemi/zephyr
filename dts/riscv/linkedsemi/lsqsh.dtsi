@@ -1221,7 +1221,7 @@
             };
         };
 
-        qspi2: qspi2@40040000 {
+        qspi2: spi@40040000 {
             compatible = "linkedsemi,ls-qspi";
             #address-cells = <1>;
             #size-cells = <0>;
