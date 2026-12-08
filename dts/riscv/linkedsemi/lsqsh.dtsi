@@ -42,7 +42,7 @@
     };
 
     soc: soc {
-        compatible = "simpe-bus";
+        compatible = "simple-bus";
         #address-cells = <1>;
         #size-cells = <1>;
         interrupt-parent = <&intc>;
