@@ -4,7 +4,7 @@
 #include <zephyr/drivers/entropy.h>
 #include <zephyr/drivers/clock_control.h>
 #include <zephyr/drivers/reset.h>
-#include <zephyr/irq.h>
+#include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <soc_clock.h>
@@ -28,10 +28,7 @@ struct trng_apb_regs {
 
 #define TRNG_CTRL_FSM_RST        BIT(0)   
 #define TRNG_OUT_RAND_DAT_SHF    16       
-#define TRNG_IRQ_MATCH           BIT(0)
-#define TRNG_IRQ_NO_MATCH        BIT(1)
-#define TRNG_IRQ_LOCK            BIT(2)
-#define TRNG_IRQ_NO_FOUND        BIT(3)
+#define TRNG_OUT_MATCHED         BIT(0)
 #define TRNG_IRQ_ALL             0xFU    
 #define CFG_CS_TH_LO             0x00000U
 #define CFG_CS_TH_HI             0xFFFFFU
@@ -41,10 +38,12 @@ struct trng_apb_regs {
 #define CFG_NB_SMPL              256U
 #define CFG_RO_SEL_OPT           0x0000F000U
 #define CFG_RO0_DLY_SEL          0x00000001U
-#define CFG_RO1_DLY_SEL          0x00000002U
+#define CFG_RO1_DLY_SEL          0x00000001U
 #define GOOD_TH_PACK(good_th_h, good_th_l)       ((((good_th_h) & 0xFFFU) << 16) | ((good_th_l) & 0xFFFU))
 #define NB_SMPL_LOCK_PACK(max_lock_cyc, nb_smpl) ((((max_lock_cyc) & 0xFFFU) << 16) | ((nb_smpl) & 0xFFFU))
-#define TRNG_POLL_TIMEOUT_MS 	 200U
+#define TRNG_BUSYWAIT_INTERVAL_US 10U
+#define TRNG_SAMPLE_INTERVAL     K_USEC(100)
+#define TRNG_WARMUP_MS           20U
 
 static void trng_init(volatile struct trng_apb_regs *r)
 {
@@ -56,51 +55,21 @@ static void trng_init(volatile struct trng_apb_regs *r)
 	r->ro_sel_opt = CFG_RO_SEL_OPT;
 	r->ro0_dly_sel = CFG_RO0_DLY_SEL;  
 	r->ro1_dly_sel = CFG_RO1_DLY_SEL;
-	r->intr_msk = TRNG_IRQ_MATCH | TRNG_IRQ_NO_FOUND | TRNG_IRQ_LOCK;
+	r->intr_msk = 0U;
 	r->intr_clr = TRNG_IRQ_ALL;
-}
-
-static void trng_fsm_pulse(volatile struct trng_apb_regs *r)
-{
-	r->trng_ctrl |= TRNG_CTRL_FSM_RST;
-	r->trng_ctrl &= ~TRNG_CTRL_FSM_RST;
-}
-
-static int trng_poll16(volatile struct trng_apb_regs *r, uint16_t *out)
-{
-	uint32_t deadline = k_cycle_get_32() +
-		k_ms_to_cyc_ceil32(TRNG_POLL_TIMEOUT_MS);
-
-	while ((int32_t)(k_cycle_get_32() - deadline) < 0) {
-		uint32_t raw = r->intr_raw & TRNG_IRQ_ALL;
-
-		if ((raw & TRNG_IRQ_NO_FOUND) != 0U) {
-			trng_fsm_pulse(r);
-			r->intr_clr = TRNG_IRQ_ALL;
-			continue;
-		}
-		if ((raw & TRNG_IRQ_MATCH) != 0U) {
-			*out = (uint16_t)(r->trng_out >> TRNG_OUT_RAND_DAT_SHF);
-			r->intr_clr = TRNG_IRQ_ALL;
-			trng_fsm_pulse(r);
-			return 0;
-		}
-		if ((raw & TRNG_IRQ_LOCK) != 0U) {
-			r->intr_clr = TRNG_IRQ_LOCK;
-		}
-	}
-	return -EIO;
 }
 
 struct entropy_ls_apb_trng_data {
 	struct k_mutex mutex;
 	struct k_pipe pool;
+	struct k_timer timer;
+	struct k_spinlock timer_lock;
+	bool timer_paused;
 	uint8_t pool_buf[CONFIG_ENTROPY_LS_APB_TRNG_POOL_SIZE];
 };
 
 struct entropy_ls_apb_trng_config {
 	volatile struct trng_apb_regs *regs;      
-	void (*irq_config_func)(const struct device *dev);  
 #if defined(CONFIG_CLOCK_CONTROL)
 	struct ls_clk_cfg ccfg;                   
 #endif
@@ -138,59 +107,47 @@ static int trng_power_cycle(const struct entropy_ls_apb_trng_config *cfg)
 	return 0;
 }
 
-static inline void trng_irq_enable(volatile struct trng_apb_regs *r)
+static void trng_resume_timer(struct entropy_ls_apb_trng_data *data)
 {
-	unsigned int key = irq_lock();
-	r->intr_msk |= TRNG_IRQ_MATCH;
-	irq_unlock(key);
-}
+	k_spinlock_key_t key = k_spin_lock(&data->timer_lock);
 
-static inline void trng_irq_disable(volatile struct trng_apb_regs *r)
-{
-	unsigned int key = irq_lock();
-	r->intr_msk &= ~TRNG_IRQ_MATCH;
-	irq_unlock(key);
-}
-
-static void ls_apb_trng_isr(const struct device *dev)
-{
-	const struct entropy_ls_apb_trng_config *cfg = dev->config;
-	struct entropy_ls_apb_trng_data *data = dev->data;
-	volatile struct trng_apb_regs *r = cfg->regs;
-	uint32_t stat = r->intr_stat & TRNG_IRQ_ALL;
-
-	if ((stat & TRNG_IRQ_NO_FOUND) != 0U) {
-		trng_fsm_pulse(r);                   
-		r->intr_clr = TRNG_IRQ_ALL;           
-		return;                                
+	if (data->timer_paused && k_pipe_write_avail(&data->pool) >= sizeof(uint16_t)) {
+		data->timer_paused = false;
+		k_timer_start(&data->timer, TRNG_SAMPLE_INTERVAL, TRNG_SAMPLE_INTERVAL);
 	}
 
-	if ((stat & TRNG_IRQ_MATCH) != 0U) {
-		uint16_t s = (uint16_t)(r->trng_out >> TRNG_OUT_RAND_DAT_SHF);
-		uint8_t bytes[2] = {(uint8_t)(s & 0xFF), (uint8_t)(s >> 8)};
-		size_t written = 0;
+	k_spin_unlock(&data->timer_lock, key);
+}
 
-		k_pipe_put(&data->pool, bytes, 2, &written, 2, K_NO_WAIT);
-		if (written == 0U) {
-			r->intr_msk &= ~TRNG_IRQ_MATCH;
-			return;
-		}
-		r->intr_clr = TRNG_IRQ_ALL;
-		trng_fsm_pulse(r);
+static void ls_apb_trng_isr(struct k_timer *timer)
+{
+	const struct device *dev = k_timer_user_data_get(timer);
+	const struct entropy_ls_apb_trng_config *cfg = dev->config;
+	struct entropy_ls_apb_trng_data *data = dev->data;
+	uint32_t output = cfg->regs->trng_out;
+
+	if ((output & TRNG_OUT_MATCHED) == 0U) {
 		return;
 	}
 
-	if ((stat & TRNG_IRQ_LOCK) != 0U) {
-		r->intr_clr = TRNG_IRQ_LOCK;
+	output >>= TRNG_OUT_RAND_DAT_SHF;
+	uint8_t bytes[2] = {(uint8_t)output, (uint8_t)(output >> 8)};
+	size_t written;
+	k_spinlock_key_t key = k_spin_lock(&data->timer_lock);
+
+	(void)k_pipe_put(&data->pool, bytes, sizeof(bytes), &written, sizeof(bytes), K_NO_WAIT);
+	if (written == 0U) {
+		data->timer_paused = true;
+		k_timer_stop(timer);
 	}
+
+	k_spin_unlock(&data->timer_lock, key);
 }
 
 static int ls_apb_trng_get_entropy(const struct device *dev,
 				    uint8_t *buf, uint16_t len)
 {
-	const struct entropy_ls_apb_trng_config *cfg = dev->config;
 	struct entropy_ls_apb_trng_data *data = dev->data;
-	volatile struct trng_apb_regs *r = cfg->regs;
 	uint16_t copied = 0;
 
 	if (!buf || !len) {
@@ -199,13 +156,13 @@ static int ls_apb_trng_get_entropy(const struct device *dev,
 	k_mutex_lock(&data->mutex, K_FOREVER);
 	while (copied < len) {
 		size_t got = 0;
-		trng_irq_enable(r);
 		(void)k_pipe_get(&data->pool, &buf[copied], len - copied,
 				 &got, 1, K_MSEC(200));
 		if (got == 0U) {
 			break;
 		}
 		copied += got;
+		trng_resume_timer(data);
 	}
 	k_mutex_unlock(&data->mutex);
 	return copied == len ? 0 : -ETIMEDOUT;
@@ -219,43 +176,37 @@ static int ls_apb_trng_get_entropy_isr(const struct device *dev,
 	struct entropy_ls_apb_trng_data *data = dev->data;
 	volatile struct trng_apb_regs *r = cfg->regs;
 	size_t got = 0;
-	uint16_t i;
 
 	if (!buf || !len) {
 		return -EINVAL;
 	}
 
 	(void)k_pipe_get(&data->pool, buf, len, &got, 1, K_NO_WAIT);
+	if (got != 0U) {
+		trng_resume_timer(data);
+	}
 
 	if ((flags & ENTROPY_BUSYWAIT) == 0U) {
-		trng_irq_enable(r);
 		return got ? (int)got : -ENODATA;
 	}
 
-	i = (uint16_t)got;
-	if (i == len) {
-		return len;
-	}
-	trng_irq_disable(r);
-	unsigned int key = irq_lock();
-	int ret = len;
-	r->intr_clr = TRNG_IRQ_ALL;
-	trng_fsm_pulse(r);
+	while (got < len) {
+		k_busy_wait(TRNG_BUSYWAIT_INTERVAL_US);
 
-	while (i < len) {
-		uint16_t s;
-		if (trng_poll16(r, &s) != 0) {
-			ret = -EIO;
-			break;
+		uint32_t output = r->trng_out;
+
+		if ((output & TRNG_OUT_MATCHED) == 0U) {
+			continue;
 		}
-		buf[i++] = (uint8_t)(s & 0xFF);
-		if (i < len) {
-			buf[i++] = (uint8_t)(s >> 8);
+
+		output >>= TRNG_OUT_RAND_DAT_SHF;
+		buf[got++] = (uint8_t)output;
+		if (got < len) {
+			buf[got++] = (uint8_t)(output >> 8);
 		}
 	}
-	irq_unlock(key);
-	trng_irq_enable(r);
-	return ret;
+
+	return len;
 }
 
 static int ls_apb_trng_init(const struct device *dev)
@@ -284,9 +235,22 @@ static int ls_apb_trng_init(const struct device *dev)
 	}
 	k_mutex_init(&data->mutex);
 	k_pipe_init(&data->pool, data->pool_buf, sizeof(data->pool_buf));
+	k_timer_init(&data->timer, ls_apb_trng_isr, NULL);
+	k_timer_user_data_set(&data->timer, (void *)dev);
 	trng_init(cfg->regs);
-	cfg->irq_config_func(dev);
 	cfg->regs->trng_ctrl &= ~TRNG_CTRL_FSM_RST;
+	return 0;
+}
+
+static int ls_apb_trng_start_timer(const struct device *dev)
+{
+	struct entropy_ls_apb_trng_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	k_timer_start(&data->timer, K_TICKS(k_ms_to_ticks_ceil32(TRNG_WARMUP_MS) + 1U),
+		      TRNG_SAMPLE_INTERVAL);
 	return 0;
 }
 
@@ -295,32 +259,22 @@ static const struct entropy_driver_api ls_apb_trng_api = {
 	.get_entropy_isr = ls_apb_trng_get_entropy_isr,
 };
 
-#define LS_APB_TRNG_INIT(inst)								\
-	static void irq_cfg_##inst(const struct device *dev)			\
-	{									\
-		IRQ_CONNECT(DT_INST_IRQN(inst),					\
-			    DT_INST_IRQ(inst, priority),			\
-			    ls_apb_trng_isr, DEVICE_DT_INST_GET(inst), 0);	\
-		irq_enable(DT_INST_IRQN(inst));				\
-	}									\
-	static struct entropy_ls_apb_trng_data data_##inst;			\
-	static const struct entropy_ls_apb_trng_config				\
-		cfg_##inst = {							\
-		.regs = (volatile struct trng_apb_regs *)			\
-			DT_INST_REG_ADDR(inst),          	\
-		.irq_config_func = irq_cfg_##inst,     	\
-		IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, clocks),			\
-			(.ccfg = LS_DT_CLK_CFG_ITEM(inst),))  	\
-		IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, resets),			\
-			(.reset = RESET_DT_SPEC_INST_GET(inst),)) 	\
-	};									\
-	DEVICE_DT_INST_DEFINE(inst,					\
-			      ls_apb_trng_init,				\
-			      NULL,				\
-			      &data_##inst,			\
-			      &cfg_##inst,			\
-			      PRE_KERNEL_1,			\
-			      CONFIG_ENTROPY_INIT_PRIORITY, 	\
-			      &ls_apb_trng_api);			\
+#define LS_APB_TRNG_INIT(inst)                                                         \
+	static int trng_start_timer_##inst(void)                                       \
+	{                                                                              \
+		return ls_apb_trng_start_timer(DEVICE_DT_INST_GET(inst));              \
+	}                                                                              \
+	static struct entropy_ls_apb_trng_data data_##inst;                            \
+	static const struct entropy_ls_apb_trng_config cfg_##inst = {                  \
+		.regs = (volatile struct trng_apb_regs *)DT_INST_REG_ADDR(inst),       \
+		IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, clocks),                        \
+			   (.ccfg = LS_DT_CLK_CFG_ITEM(inst),))                        \
+		IF_ENABLED(DT_INST_NODE_HAS_PROP(inst, resets),                        \
+			   (.reset = RESET_DT_SPEC_INST_GET(inst),))                   \
+	};                                                                             \
+	DEVICE_DT_INST_DEFINE(inst, ls_apb_trng_init, NULL, &data_##inst,              \
+			      &cfg_##inst, PRE_KERNEL_1, CONFIG_ENTROPY_INIT_PRIORITY, \
+			      &ls_apb_trng_api);                                       \
+	SYS_INIT(trng_start_timer_##inst, POST_KERNEL, 0);
 
 DT_INST_FOREACH_STATUS_OKAY(LS_APB_TRNG_INIT)
