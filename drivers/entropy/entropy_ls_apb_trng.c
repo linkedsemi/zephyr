@@ -41,7 +41,6 @@ struct trng_apb_regs {
 #define CFG_RO1_DLY_SEL          0x00000001U
 #define GOOD_TH_PACK(good_th_h, good_th_l)       ((((good_th_h) & 0xFFFU) << 16) | ((good_th_l) & 0xFFFU))
 #define NB_SMPL_LOCK_PACK(max_lock_cyc, nb_smpl) ((((max_lock_cyc) & 0xFFFU) << 16) | ((nb_smpl) & 0xFFFU))
-#define TRNG_BUSYWAIT_INTERVAL_US 10U
 #define TRNG_SAMPLE_INTERVAL     K_USEC(100)
 #define TRNG_WARMUP_MS           20U
 
@@ -190,9 +189,9 @@ static int ls_apb_trng_get_entropy_isr(const struct device *dev,
 		return got ? (int)got : -ENODATA;
 	}
 
-	while (got < len) {
-		k_busy_wait(TRNG_BUSYWAIT_INTERVAL_US);
+	uint32_t previous = UINT32_MAX;
 
+	while (got < len) {
 		uint32_t output = r->trng_out;
 
 		if ((output & TRNG_OUT_MATCHED) == 0U) {
@@ -200,6 +199,11 @@ static int ls_apb_trng_get_entropy_isr(const struct device *dev,
 		}
 
 		output >>= TRNG_OUT_RAND_DAT_SHF;
+		if (output == previous) {
+			continue;
+		}
+
+		previous = output;
 		buf[got++] = (uint8_t)output;
 		if (got < len) {
 			buf[got++] = (uint8_t)(output >> 8);
