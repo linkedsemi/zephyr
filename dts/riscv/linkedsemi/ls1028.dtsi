@@ -64,8 +64,6 @@
  * Note that host_vuart1 shares 0x40087800 with the
  * real UART3, so it must not stay enabled either.
  */
-/delete-node/ &host_bmc_container_espi1;
-/delete-node/ &host_vuart1;
 /delete-node/ &host_bmc_container_pcc1;
 /delete-node/ &host_bmc_container_mmbi1;
 /delete-node/ &espi2;
