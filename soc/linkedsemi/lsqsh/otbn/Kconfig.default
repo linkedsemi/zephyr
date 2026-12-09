@@ -7,58 +7,15 @@ module = LINKEDSEMI_OTBN
 module-str = "LinkedSemi OTBN"
 source "subsys/logging/Kconfig.template.log_config"
 
+# ---------------------------------------------------------------------------
+# General OTBN
+# ---------------------------------------------------------------------------
+
 config LINKEDSEMI_OTBN
 	bool
 	help
 	  Internal flag indicating that the OTBN hardware module is used.
 	  Selected automatically when mbedtls or wolfssl OTBN support is enabled.
-
-
-config LS_OTBN_DELEGATION
-	bool
-	help
-	  Internal flag: the OTBN delegation bus (otbn_delegation.c) is built into
-	  this image. Selected by either side below.
-
-config LS_OTBN_DELEGATION_CLIENT
-	bool "OTBN delegation: this core sends the requests"
-	default n
-	select LS_OTBN_DELEGATION
-	help
-	  Build the OTBN delegation channel in client mode: operations are
-	  forwarded over the otbn_crypto mailbox to the peer core, which owns the
-	  OTBN. The channel is crypto-library agnostic -- a library's own
-	  delegation switch (mbedtls', wolfssl's) selects this one, so
-	  applications normally do not set it directly. Note that the client does
-	  not need this core's OTBN: only the server side drives it.
-
-config LS_OTBN_DELEGATION_SERVER
-	bool "OTBN delegation: this core executes the requests"
-	default n
-	select LS_OTBN_DELEGATION
-	help
-	  Build the OTBN delegation channel in server mode: this core answers the
-	  peer's requests from its own OTBN, so it needs the local OTBN support of
-	  every operation family it is expected to serve.
-
-
-config LS_OTBN_REQUEST_TIMEOUT_MS
-	int "OTBN request timeout in milliseconds (proxy call and session acquire)"
-	default 120000
-	range 1000 2147483
-	help
-	  Single timeout for OTBN requests crossing the delegation bus and for
-	  local OTBN session acquisition:
-	  * otbn_deleg_call(): how long a client waits for the peer's reply.
-	  * ls_otbn_session_acquire(): how long a caller waits for the engine
-	    session (seconds derived from this value, floor division).
-	  The minimum is 1000 ms: below that the derived session wait would be
-	  0 seconds and every contended acquire would fail immediately. The
-	  maximum keeps CONFIG * 1000 inside uint32_t (K_SECONDS overflow).
-	  Consider LS_OTBN_KEYGEN_OPERATION_TIMEOUT_MS (default 180000) when
-	  sizing: a peer busy with a local keygen holds the engine for up to
-	  that long. Callers that need a stricter bound may still pass their
-	  own value.
 
 config LS_OTBN_OPERATION_TIMEOUT_MS
 	int "OTBN operation timeout in milliseconds"
@@ -90,3 +47,86 @@ config LS_OTBN_RSA_KEYGEN
 	  keys; the API is otbn_rsa_keygen() plus the RNG-free helpers declared
 	  in otbn_rsa_keygen.h. The module references the RSA keygen firmware
 	  image, so enabling it adds that image to the build.
+
+# ---------------------------------------------------------------------------
+# OTBN delegation -- common
+# ---------------------------------------------------------------------------
+
+config LS_OTBN_DELEGATION
+	bool
+	help
+	  Internal flag: the OTBN delegation bus (otbn_delegation.c) is built into
+	  this image. Selected by either side below.
+
+config LS_OTBN_REQUEST_TIMEOUT_MS
+	int "OTBN request timeout in milliseconds (proxy call and session acquire)"
+	default 120000
+	range 1000 2147483
+	help
+	  Single timeout for OTBN requests crossing the delegation bus and for
+	  local OTBN session acquisition:
+	  * otbn_deleg_call(): how long a client waits for the peer's reply.
+	  * ls_otbn_session_acquire(): how long a caller waits for the engine
+	    session (seconds derived from this value, floor division).
+	  The minimum is 1000 ms: below that the derived session wait would be
+	  0 seconds and every contended acquire would fail immediately. The
+	  maximum keeps CONFIG * 1000 inside uint32_t (K_SECONDS overflow).
+	  Consider LS_OTBN_KEYGEN_OPERATION_TIMEOUT_MS (default 180000) when
+	  sizing: a peer busy with a local keygen holds the engine for up to
+	  that long. Callers that need a stricter bound may still pass their
+	  own value.
+
+# ---------------------------------------------------------------------------
+# OTBN delegation -- client
+# ---------------------------------------------------------------------------
+
+config LS_OTBN_DELEGATION_CLIENT
+	bool "OTBN delegation: this core sends the requests"
+	default n
+	select LS_OTBN_DELEGATION
+	help
+	  Build the OTBN delegation channel in client mode: operations are
+	  forwarded over the otbn_crypto mailbox to the peer core, which owns the
+	  OTBN. The channel is crypto-library agnostic -- a library's own
+	  delegation switch (mbedtls', wolfssl's) selects this one, so
+	  applications normally do not set it directly. Note that the client does
+	  not need this core's OTBN: only the server side drives it.
+
+# ---------------------------------------------------------------------------
+# OTBN delegation -- server
+# ---------------------------------------------------------------------------
+
+config LS_OTBN_DELEGATION_SERVER
+	bool "OTBN delegation: this core executes the requests"
+	default n
+	select LS_OTBN_DELEGATION
+	help
+	  Build the OTBN delegation channel in server mode: this core answers the
+	  peer's requests from its own OTBN, so it needs the local OTBN support of
+	  every operation family it is expected to serve.
+
+config LS_OTBN_DELEG_SESSION_TIMEOUT_MS
+	int "OTBN delegation session-acquire timeout in milliseconds"
+	default 1000
+	range 100 60000
+	depends on LS_OTBN_DELEGATION_SERVER
+	help
+	  Maximum time the delegation server waits to acquire the local OTBN
+	  session for one proxied request. It bounds only the session wait: a
+	  request that finds the engine held by a local long operation (for
+	  example RSA keygen) fails within this budget instead of waiting
+	  LS_OTBN_REQUEST_TIMEOUT_MS, so the requesting application can fall
+	  back to software. Once the session is held, the operation itself keeps
+	  its own command timeout, and the client's outer reply wait in
+	  otbn_deleg_call() is unaffected.
+
+config LS_OTBN_DELEG_SERVER_PRIORITY
+	int "OTBN delegation server thread priority"
+	default 2
+	depends on LS_OTBN_DELEGATION_SERVER
+	help
+	  Zephyr preemptive priority of the thread that executes proxied OTBN
+	  requests on the serving core. Lower numbers run first: the server must
+	  outrank ordinary work so requests are not starved, while staying below
+	  any latency-critical interrupt-serving work. Must be smaller than
+	  CONFIG_NUM_PREEMPT_PRIORITIES.
