@@ -18,6 +18,19 @@
 
 /* Seconds, for ls_otbn_session_acquire() (floor division by design). */
 #define LS_OTBN_SESSION_TIMEOUT_S (LS_OTBN_REQUEST_TIMEOUT_MS / 1000)
+
+/*
+ * Budget for the delegation server to acquire the local OTBN session for one
+ * proxied request. Independent of LS_OTBN_REQUEST_TIMEOUT_MS on purpose: the
+ * outer client reply wait keeps the long bound (dead peer), while a live peer
+ * whose engine is busy locally must fail fast so the caller can fall back to
+ * software. Kconfig is authoritative; the fallback covers bare library builds.
+ */
+#ifdef CONFIG_LS_OTBN_DELEG_SESSION_TIMEOUT_MS
+#define LS_OTBN_DELEG_SESSION_TIMEOUT_MS CONFIG_LS_OTBN_DELEG_SESSION_TIMEOUT_MS
+#else
+#define LS_OTBN_DELEG_SESSION_TIMEOUT_MS 1000
+#endif
 /**
  * @file ls_otbn_config.h
  * @brief LinkedSemi OTBN RTOS abstraction layer API.
@@ -164,6 +177,37 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
  * proxy calls) so library and SoC callers cannot drift apart.
  */
 int ls_otbn_session_acquire_default(otbn_firmware_t firmware_id);
+
+#if defined(CONFIG_LS_OTBN_DELEGATION_SERVER)
+/**
+ * @brief Open a per-request session-acquire budget for the delegation server.
+ *
+ * Called by the delegation dispatcher around one proxied handler. While the
+ * budget is active and the calling thread is its owner,
+ * ls_otbn_session_acquire*() waits at most the remaining budget instead of the
+ * default session timeout, so a request that finds the engine held by a local
+ * long operation fails quickly. Only that owner thread is bounded; local
+ * callers keep the default timeout. The operation itself, once the session is
+ * acquired, is not bounded by this budget.
+ *
+ * @param timeout_ms Budget in milliseconds.
+ */
+void ls_otbn_deleg_budget_begin(uint32_t timeout_ms);
+
+/** @brief Close the budget opened by ls_otbn_deleg_budget_begin(). */
+void ls_otbn_deleg_budget_end(void);
+
+/** @brief True when a session acquire inside the current budget expired. */
+bool ls_otbn_deleg_budget_expired(void);
+
+/**
+ * @brief Remaining budget for the current thread, when it owns an active one.
+ *
+ * @param wait_ms Receives the remaining milliseconds (0 when exhausted).
+ * @return true when the current thread owns an active budget, false otherwise.
+ */
+bool ls_otbn_deleg_budget_wait_ms(uint32_t *wait_ms);
+#endif /* CONFIG_LS_OTBN_DELEGATION_SERVER */
 
 /**
  * @brief Check whether the current thread holds the OTBN session.
