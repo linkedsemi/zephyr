@@ -13,6 +13,7 @@
 
 #include "otbn_delegation.h"
 #include "ls_otbn_delegation.h"
+#include "ls_otbn_config.h"
 #include "ls_otbn_err.h"
 
 /*
@@ -227,7 +228,10 @@ static struct mbox_dt_spec otbn_deleg_server =
  * firmware call; the old ECDSA-only high-water mark of 908 B no longer
  * bounds it.  Keep the same 3072 B used by the RSA path. */
 #define OTBN_DELEG_SERVER_STACK_SIZE 3072
-#define OTBN_DELEG_SERVER_PRIORITY   K_PRIO_PREEMPT(2)
+#define OTBN_DELEG_SERVER_PRIORITY   K_PRIO_PREEMPT(CONFIG_LS_OTBN_DELEG_SERVER_PRIORITY)
+
+BUILD_ASSERT(CONFIG_LS_OTBN_DELEG_SERVER_PRIORITY < CONFIG_NUM_PREEMPT_PRIORITIES,
+	     "CONFIG_LS_OTBN_DELEG_SERVER_PRIORITY must be a preemptive priority");
 
 /* Statically initialised so the thread below can block on it before
  * ls_otbn_delegation_server_init() has run. Depth 2 matches the single-consumer,
@@ -340,7 +344,23 @@ static void server_handle(const struct otbn_delegate_params *req)
 	memset(&reply, 0, sizeof(reply));
 	op = find_op(req->op);
 	if (op != NULL) {
+		/* Bound only the engine-session wait for this request: a local long
+		 * operation (e.g. RSA keygen) may hold the OTBN for minutes, but a
+		 * proxied request must give up after the short delegation budget so
+		 * the caller can fall back to software. The handlers stay unchanged;
+		 * ls_otbn_session_acquire*() applies the budget because it runs on
+		 * this thread. */
+		ls_otbn_deleg_budget_begin(LS_OTBN_DELEG_SESSION_TIMEOUT_MS);
 		err = op->handle(req, &reply);
+		/* The handler's own return value cannot distinguish a budget expiry
+		 * from ordinary contention (some backends fold it into -EBUSY or
+		 * MBEDTLS_ERR_LS_OTBN_BUSY), so report the timeout from the flag.
+		 * Only when the handler failed: one that hit the budget on an earlier
+		 * acquire but succeeded later must keep its result. */
+		if (err != 0 && ls_otbn_deleg_budget_expired()) {
+			err = LS_OTBN_ERR_TIMEOUT;
+		}
+		ls_otbn_deleg_budget_end();
 	} else {
 		LOG_WRN("delegation: unknown op 0x%02x", req->op);
 		err = OTBN_DELEG_ERR_UNKNOWN_OP;
