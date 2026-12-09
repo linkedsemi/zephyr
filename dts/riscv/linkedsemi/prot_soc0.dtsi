@@ -423,9 +423,9 @@
 };
 
 /* use */
-//&i2c11 {/**use i3c11 pin can i2c and gpio/
-//    DEFINE_PINCTRL_CONSUMER_I2C(I2C11, PK04, PK05)
-//};
+&i2c11 {/**use i3c11 pin can i2c and gpio/
+    DEFINE_PINCTRL_CONSUMER_I2C(I2C11, PK04, PK05)
+};
 /* use */
 &i2c12 {
     DEFINE_PINCTRL_CONSUMER_I2C(I2C12, PK06, PK07)
