@@ -52,6 +52,56 @@ static volatile struct k_thread *otbn_owner_thread = NULL;
  * so this state must too. Reset on module init/deinit, which reset the core. */
 static otbn_firmware_t imem_firmware = OTBN_FIRMWARE_UNUSED;
 
+#if defined(CONFIG_LS_OTBN_DELEGATION_SERVER)
+/*
+ * Request-scoped session budget for the delegation server. server_handle()
+ * opens one around each proxied handler; the handler's own calls to
+ * ls_otbn_session_acquire*() then wait at most the remaining budget instead of
+ * the much longer default session timeout. Local threads (including the holder
+ * that keeps the engine busy) are not the owner, so they keep the default
+ * bound -- the budget must not truncate a local caller's wait.
+ */
+static struct {
+    struct k_thread *owner;
+    int64_t deadline;
+    bool active;
+    bool expired;
+} ls_otbn_deleg_budget;
+
+void ls_otbn_deleg_budget_begin(uint32_t timeout_ms)
+{
+    ls_otbn_deleg_budget.owner = k_current_get();
+    ls_otbn_deleg_budget.deadline = k_uptime_get() + timeout_ms;
+    ls_otbn_deleg_budget.expired = false;
+    ls_otbn_deleg_budget.active = true;
+}
+
+void ls_otbn_deleg_budget_end(void)
+{
+    ls_otbn_deleg_budget.active = false;
+    ls_otbn_deleg_budget.owner = NULL;
+}
+
+bool ls_otbn_deleg_budget_expired(void)
+{
+    return ls_otbn_deleg_budget.expired;
+}
+
+bool ls_otbn_deleg_budget_wait_ms(uint32_t *wait_ms)
+{
+    int64_t left;
+
+    if (!ls_otbn_deleg_budget.active ||
+        ls_otbn_deleg_budget.owner != k_current_get()) {
+        return false;
+    }
+
+    left = ls_otbn_deleg_budget.deadline - k_uptime_get();
+    *wait_ms = (left > 0) ? (uint32_t)left : 0U;
+    return true;
+}
+#endif /* CONFIG_LS_OTBN_DELEGATION_SERVER */
+
 static uint32_t ls_otbn_default_prng_cb(void)
 {
     return (uint32_t)rand();
@@ -309,10 +359,30 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
         return -EBUSY;
     }
 
-    int ret = k_mutex_lock(&otbn_lock, K_SECONDS(timeout));
+    int ret;
+#if defined(CONFIG_LS_OTBN_DELEGATION_SERVER)
+    uint32_t budget_ms = 0U;
+    bool in_budget = ls_otbn_deleg_budget_wait_ms(&budget_ms);
+
+    /* The budget bounds only the wait, never the operation. When an earlier
+     * acquire in this request already spent it, budget_ms is 0 and the probe
+     * below is non-blocking: a free lock is taken and the operation continues
+     * (so a multi-acquire ECDSA scheme that legitimately runs longer than the
+     * budget is not aborted at its next acquire); a held lock fails and the
+     * existing path below marks the request expired. */
+    ret = k_mutex_lock(&otbn_lock,
+                       in_budget ? K_MSEC(budget_ms) : K_SECONDS(timeout));
+#else
+    ret = k_mutex_lock(&otbn_lock, K_SECONDS(timeout));
+#endif
     if (ret != 0) {
         LOG_ERR("%s: mutex lock timeout (firmware=%u, timeout=%u)",
                 __func__, firmware_id, timeout);
+#if defined(CONFIG_LS_OTBN_DELEGATION_SERVER)
+        if (in_budget) {
+            ls_otbn_deleg_budget.expired = true;
+        }
+#endif
         return -EBUSY;
     }
 
@@ -320,6 +390,9 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
         LOG_ERR("%s: busy, current firmware=%u, requested=%u",
                 __func__, current_obtn_firmware, firmware_id);
         LOG_ERR("current_obtn_firmware is not released after lock, unexpected");
+        /* The lock was taken above; release it before failing or every later
+         * acquire would block on a mutex whose state the caller cannot fix. */
+        k_mutex_unlock(&otbn_lock);
         return -EBUSY;
     }
 
@@ -329,6 +402,12 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
     if(otbn_owner_thread != NULL)
     {
         LOG_ERR("OTBN owner not NULL after lock");
+        /* current_obtn_firmware was set above and ls_otbn_module_init() has
+         * run; roll the firmware state back and release the lock so this
+         * inconsistent-invariant failure does not leak the mutex. The module
+         * itself stays initialised: ls_otbn_module_init() is idempotent. */
+        current_obtn_firmware = OTBN_FIRMWARE_UNUSED;
+        k_mutex_unlock(&otbn_lock);
         return -EBUSY;
     }
 
