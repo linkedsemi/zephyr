@@ -107,7 +107,7 @@ config LS_OTBN_DELEGATION_SERVER
 
 config LS_OTBN_DELEG_SESSION_TIMEOUT_MS
 	int "OTBN delegation session-acquire timeout in milliseconds"
-	default 1000
+	default 2000
 	range 100 60000
 	depends on LS_OTBN_DELEGATION_SERVER
 	help
