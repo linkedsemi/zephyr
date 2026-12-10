@@ -206,6 +206,7 @@ void host_vuart_rx_callback(const struct device *dev,void *msg)
     BUILD_ASSERT(DT_INST_NODE_HAS_PROP(inst, fifo_base),                                           \
                  "fifo_base is required unless CONFIG_HOST_VUART_LOCAL_ONLY")
 
+#ifdef CONFIG_SHELL
 static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 {
     bool host_rx_from_vuart,host_tx_to_vuart;
@@ -232,6 +233,7 @@ static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_CMD_ARG_REGISTER(chmode, NULL, "chmod usage: <host_rx_from_vuart:true|false> <host_tx_to_vuart:true|false>",  cmd_mode,  0, 3);
+#endif
 
 #endif
 
