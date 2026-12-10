@@ -62,6 +62,11 @@ int mctp_i3c_target_stop(struct i3c_target_config *config)
 	struct mctp_binding_i3c_target *b =
 		CONTAINER_OF(config, struct mctp_binding_i3c_target, i3c_target_cfg);
 
+#ifdef CONFIG_I3C_USE_IBI
+	if (b->ibi_stop_flag == 1) {
+		b->ibi_stop_flag = 0;
+	} else
+#endif
 	if (b->tx_pkt != NULL) {
 		b->tx_pkt = NULL;
 		k_sem_give(b->tx_complete);
@@ -116,7 +121,11 @@ int mctp_i3c_target_read_processed(struct i3c_target_config *config, uint8_t *va
 	}
 
 	pkt_len = b->tx_pkt->end - b->tx_pkt->start;
-	if (b->tx_ptr >= pkt_len) {
+	if (b->tx_ptr == pkt_len) {
+		b->tx_ptr++;
+		*val = b->tx_pec;
+		return 1;
+	} else if (b->tx_ptr > pkt_len) {
 		return -EIO;
 	}
 
@@ -164,9 +173,22 @@ int mctp_i3c_target_tx(struct mctp_binding *binding, struct mctp_pktbuf *pkt)
 
 	/* Copy data and calculate PEC (Packet Error Code) */
 	memcpy(tx_buf, pkt->data + pkt->start, pktsize);
+
+	/* DA may still be 0 at start(); refresh before PEC seed. */
+	{
+		struct i3c_config_target cfg;
+
+		if (i3c_config_get_target(b->i3c, &cfg) == 0) {
+			b->dynamic_addr = cfg.dynamic_addr;
+		} else {
+			LOG_ERR("Failed to get target configuration");
+		}
+	}
+
 	uint8_t addr_byte = b->dynamic_addr << 1U | 1U;
 
 	tx_buf[pktsize] = mctp_i3c_calculate_pec(tx_buf, pktsize, addr_byte);
+	b->tx_pec = tx_buf[pktsize];
 
 	/* Some I3C IP need to have data at TX fifo before raising IBI */
 	ret = i3c_target_tx_write(b->i3c, tx_buf, pktsize + I3C_PROTOCOL_PEC_SZ, 0);
@@ -175,7 +197,10 @@ int mctp_i3c_target_tx(struct mctp_binding *binding, struct mctp_pktbuf *pkt)
 		goto out;
 	}
 
+	b->tx_ptr = ret;
+
 #ifdef CONFIG_I3C_USE_IBI
+	b->ibi_stop_flag = 1;
 	uint8_t payload = MCTP_I3C_MDB_PENDING_READ;
 	struct i3c_ibi ibi_req = {
 		.ibi_type = I3C_IBI_TARGET_INTR,
@@ -190,6 +215,8 @@ int mctp_i3c_target_tx(struct mctp_binding *binding, struct mctp_pktbuf *pkt)
 #endif
 	k_sem_take(b->tx_complete, K_FOREVER);
 
+	/* libmctp: only 0 continues the fragment queue; positive byte counts abort it */
+	ret = 0;
 out:
 	k_sem_give(b->tx_lock);
 

@@ -4,10 +4,14 @@
 #   1. OTBN core and the local ECDSA alternative
 #   2. Hash / cipher accelerators (hardware and OTBN)
 #   3. RSA: local OTBN accelerator
-#   4. OTBN delegation: transport, roles, and one switch per proxy family
-#   5. Misc
+#   4. OTBN delegation -- common
+#   5. OTBN delegation -- client
+#   6. OTBN delegation -- server
+#   7. Misc
 
-# --------------------------------------------------------------- 1. OTBN core
+# ---------------------------------------------------------------------------
+# OTBN core and the local ECDSA alternative
+# ---------------------------------------------------------------------------
 
 config MBEDTLS_LINKEDSEMI_OTBN
 	bool "LINKEDSEMI's otbn module enable"
@@ -44,7 +48,9 @@ config MBEDTLS_ECDSA_LINKEDSEMI_OTBN_ALT_VIA_DELEGATION
 
 endchoice
 
-# --------------------------------------------- 2. Hash / cipher accelerators
+# ---------------------------------------------------------------------------
+# Hash / cipher accelerators (hardware and OTBN)
+# ---------------------------------------------------------------------------
 
 config MBEDTLS_CIPHER_AES_LINKEDSEMI
 	bool "LINKEDSEMI's hardware AES"
@@ -84,7 +90,9 @@ config MBEDTLS_SHA384_SHA512_LINKEDSEMI_OTBN_ALT
 	select MBEDTLS_LINKEDSEMI_OTBN
 	#select MBEDTLS_SHA512
 
-# -------------------------------------------------- 3. RSA local accelerator
+# ---------------------------------------------------------------------------
+# RSA: local OTBN accelerator
+# ---------------------------------------------------------------------------
 
 config MBEDTLS_RSA_LINKEDSEMI_OTBN_ALT
 	bool "LINKEDSEMI's RSA public/private modexp and keygen using OTBN"
@@ -98,7 +106,9 @@ config MBEDTLS_RSA_LINKEDSEMI_OTBN_ALT
 	  public exponent F4 (65537); other configurations fall back to
 	  the software implementation.
 
-# --------------------------------------------- 4. OTBN delegation (proxy bus)
+# ---------------------------------------------------------------------------
+# OTBN delegation -- common
+# ---------------------------------------------------------------------------
 
 # Transport master. Each role selects it; the family switches below only
 # decide which payloads the channel may carry.
@@ -106,22 +116,11 @@ config MBEDTLS_LINKEDSEMI_OTBN_DELEGATION
 	bool "enable linedsemi's otbn delegation"
 	default n
 
-config MBEDTLS_LINKEDSEMI_OTBN_DELEGATION_CLIENT
-	bool "Use the mailbox to control the authorization server in order to execute the OTBN ECDSA function of  LINKEDSEMI Company"
-	default n
-	select MBEDTLS_LINKEDSEMI_OTBN_DELEGATION
-	select LS_OTBN_DELEGATION_CLIENT
-
-config MBEDTLS_LINKEDSEMI_OTBN_DELEGATION_SERVER
-	bool "The specific implementation of OTBN ECDSA for the LINKEDSEMI Company"
-	default n
-	select MBEDTLS_LINKEDSEMI_OTBN_DELEGATION
-	select LS_OTBN_DELEGATION_SERVER
-
 # One switch per proxy family. A family that is off is neither compiled nor
 # registered in the bus op table, so it costs neither code nor proxy-thread
 # stack. This is what lets a server keep the local OTBN RSA accelerator
 # (MBEDTLS_RSA_LINKEDSEMI_OTBN_ALT) without serving RSA requests.
+
 config MBEDTLS_LINKEDSEMI_OTBN_ECDSA_MBOX
 	bool "ECDSA genkey/sign/verify over the OTBN delegation bus"
 	depends on MBEDTLS
@@ -160,6 +159,26 @@ config MBEDTLS_LINKEDSEMI_OTBN_ECDSA_SLOT_MBOX
 	  borrowed key pointers in a local table. Enable the same switch on
 	  both images.
 
+# ---------------------------------------------------------------------------
+# OTBN delegation -- client
+# ---------------------------------------------------------------------------
+
+config MBEDTLS_LINKEDSEMI_OTBN_DELEGATION_CLIENT
+	bool "Use the mailbox to control the authorization server in order to execute the OTBN ECDSA function of  LINKEDSEMI Company"
+	default n
+	select MBEDTLS_LINKEDSEMI_OTBN_DELEGATION
+	select LS_OTBN_DELEGATION_CLIENT
+
+# ---------------------------------------------------------------------------
+# OTBN delegation -- server
+# ---------------------------------------------------------------------------
+
+config MBEDTLS_LINKEDSEMI_OTBN_DELEGATION_SERVER
+	bool "The specific implementation of OTBN ECDSA for the LINKEDSEMI Company"
+	default n
+	select MBEDTLS_LINKEDSEMI_OTBN_DELEGATION
+	select LS_OTBN_DELEGATION_SERVER
+
 config LS_OTBN_ECDSA_SLOT_MBOX_COUNT
 	int "Number of ECDSA private-key slots on the serving core"
 	depends on MBEDTLS_LINKEDSEMI_OTBN_ECDSA_SLOT_MBOX
@@ -170,7 +189,9 @@ config LS_OTBN_ECDSA_SLOT_MBOX_COUNT
 	  Size of the private-key slot table. Slot ids passed over the
 	  delegation channel must be in [0, value - 1].
 
-# -------------------------------------------------------------------- 5. Misc
+# ---------------------------------------------------------------------------
+# Misc
+# ---------------------------------------------------------------------------
 
 config MBEDTLS_THREADING_LINKEDSEMI_ALT
 	bool "MbedTLS runs in the Zephyr operating system."

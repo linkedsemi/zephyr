@@ -1,0 +1,51 @@
+/*
+ * LinkedSemi ls1020_evb — MCTP I3C bus endpoint (target).
+ *
+ * Wiring (to host board, same pins on both boards):
+ *   I3C12 SCL = PK06  <->  host PK06
+ *   I3C12 SDA = PK07  <->  host PK07
+ *   GND common
+ *
+ * PID advertised during ENTDAA: <0x0208 0x13811000>
+ * Must match host overlay mctp_endpoint0 reg.
+ *
+ * Keep i3c-scl-hz aligned with the host board for documentation; the
+ * controller still drives SCL. Do not set i2c-scl-hz on a pure I3C bus.
+ */
+
+&i3c12_scl_pk06 {
+	drive-strength = <1>;
+	bias-pull-up3;
+};
+
+&i3c12_sda_pk07 {
+	drive-strength = <1>;
+	bias-pull-up3;
+};
+
+&i3c12 {
+	i3c-scl-hz = <12500000>;
+	interrupts = <I3C12_IRQN 7>;
+	is-secondary;
+	status = "okay";
+	tgt-pid = <0x0208 0x13811000>;
+	dcr = <0x4>;
+	bcr = <0x06>;
+	/* MCTP_I3C_MAX_PKT_SIZE (255) + PEC (1); keep binding default 4095 for non-MCTP. */
+	maximum-write = <256>;
+	maximum-read = <256>;
+
+	pinctrl-0 = <
+		&i3c12_scl_pk06
+		&i3c12_sda_pk07
+	>;
+	pinctrl-names = "default";
+};
+
+/ {
+	mctp_i3c: mctp_i3c {
+		compatible = "zephyr,mctp-i3c-target";
+		i3c = <&i3c12>;
+		endpoint-id = <11>;
+	};
+};
