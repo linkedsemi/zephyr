@@ -18,5 +18,6 @@ comment "PCIe Endpoint Drivers"
 
 source "drivers/pcie/endpoint/Kconfig.iproc"
 source "drivers/pcie/endpoint/Kconfig.dwc"
+source "drivers/pcie/endpoint/Kconfig.pci_epf"
 
 endif # PCIE_ENDPOINT

@@ -14,3 +14,8 @@ zephyr_library_sources_ifdef(
   CONFIG_PCIE_EP_DWC
   pcie_ep_dwc.c
   )
+
+zephyr_library_sources_ifdef(
+  CONFIG_PCI_EPF
+  pci_epf.c
+  )
