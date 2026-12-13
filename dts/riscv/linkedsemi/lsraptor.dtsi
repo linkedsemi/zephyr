@@ -35,12 +35,33 @@
             #interrupt-cells = <2>;
             interrupt-controller;
         };
-        mtimer: machine-timer@e0004000 {
-			compatible = "riscv,machine-timer";
-			reg = <0xe0004000 0x8>, <0xe000bff8 0x8>;
-			reg-names = "mtimecmp", "mtime";
-			interrupts-extended = <&intc 7 0>;
-		};
+	mtimer: machine-timer@e0004000 {
+		compatible = "riscv,machine-timer";
+		reg = <0xe0004000 0x8>, <0xe000bff8 0x8>;
+		reg-names = "mtimecmp", "mtime";
+		interrupts-extended = <&intc 7 0>;
+	};
+
+	pcie0_ep: pcie-ep@90000000 {
+		compatible = "linkedsemi,dwc-pcie-ep";
+		reg = <0x90000000 0x400000>;
+		num-functions = <8>;
+		outbound-base = <0x70000000>;
+		outbound-size = <0x10000000>;
+		atu-min-region-size = <4096>;
+		status = "disabled";
+	};
+
+	pcie1_ep: pcie-ep@90400000 {
+		compatible = "linkedsemi,dwc-pcie-ep";
+		reg = <0x90400000 0x400000>;
+		num-functions = <8>;
+		outbound-base = <0x80000000>;
+		outbound-size = <0x10000000>;
+		atu-min-region-size = <4096>;
+		status = "disabled";
+	};
+
         dwuart0: dwuart@60503000 {
             compatible = "ns16550","snps,dw-apb-uart";
             reg = <0x60503000 0x400>;

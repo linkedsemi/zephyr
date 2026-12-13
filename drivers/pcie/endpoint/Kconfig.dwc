@@ -1,0 +1,33 @@
+# Linkedsemi DWC PCIe endpoint configuration options
+
+# Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+config PCIE_EP_DWC
+	bool "Linkedsemi DWC PCIe endpoint driver"
+	default y
+	depends on DT_HAS_LINKEDSEMI_DWC_PCIE_EP_ENABLED
+	help
+	  Enable the Linkedsemi DWC PCIe endpoint controller driver.
+	  The driver exposes the multi-function endpoint API and implements
+	  configuration space access, BAR mapping and outbound iATU mappings.
+
+config PCIE_EP_DWC_OUTBOUND_REGIONS
+	int "Number of outbound iATU regions"
+	default 32
+	range 1 32
+	depends on PCIE_EP_DWC
+	help
+	  Number of outbound iATU regions managed by the driver.  This must
+	  not exceed the CX_ATU_NUM_OUTBOUND_REGIONS parameter of the
+	  controller instantiation.
+
+config PCIE_EP_DWC_INBOUND_REGIONS
+	int "Number of inbound iATU regions"
+	default 32
+	range 1 32
+	depends on PCIE_EP_DWC
+	help
+	  Number of inbound iATU regions managed by the driver.  This must
+	  not exceed the CX_ATU_NUM_INBOUND_REGIONS parameter of the
+	  controller instantiation.  Each configured BAR consumes one region.

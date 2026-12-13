@@ -1,0 +1,48 @@
+# Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Linkedsemi DWC PCIe endpoint controller.
+
+  The single reg entry is the DBI window.
+
+compatible: "linkedsemi,dwc-pcie-ep"
+
+include: [base.yaml]
+
+properties:
+  reg:
+    required: true
+    description: |
+      DBI register window.  The first function's configuration space starts
+      at offset 0, the BAR mask (DBI2) view is located at offset 0x100000 and
+      the iATU block at offset 0x300000.
+
+  num-functions:
+    type: int
+    default: 1
+    description: |
+      Number of physical functions implemented by the controller.  Function 0
+      is always present.  Values from 1 to 8 are supported; ARI is not used.
+
+  outbound-base:
+    type: int
+    description: |
+      Base address of the local AXI window used for outbound iATU mappings.
+      The window must be aligned to the iATU minimum region size.  If omitted,
+      pcie_ep_func_map_addr() is not available.
+
+  outbound-size:
+    type: int
+    description: |
+      Size in bytes of the local AXI window used for outbound iATU mappings.
+      The size must be a multiple of the iATU minimum region size.  Up to 32
+      concurrent mappings are supported by the driver.
+
+  atu-min-region-size:
+    type: int
+    required: true
+    enum: [4096, 8192, 16384, 32768, 65536]
+    description: |
+      Minimum iATU region size configured in the controller
+      (CX_ATU_MIN_REGION_SIZE).
