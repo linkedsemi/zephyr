@@ -20,6 +20,9 @@
 #include <zephyr/drivers/pcie/endpoint/pcie_ep_func.h>
 #include <stdint.h>
 
+/** BAR number used for the Expansion ROM BAR. */
+#define PCI_EPF_ROM_BAR 6U
+
 /** Type 0 configuration header fields of a PCIe endpoint function. */
 struct pci_epf_header {
 	/** Vendor ID */

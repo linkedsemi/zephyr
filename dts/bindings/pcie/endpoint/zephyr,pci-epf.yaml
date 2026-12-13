@@ -82,20 +82,22 @@ child-binding:
     bar:
       type: int
       required: true
-      description: BAR number, 0 to 5.
+      description: |
+        BAR number, 0 to 5, or 6 for the Expansion ROM BAR.
     size:
       type: int
       required: true
-      description: BAR size in bytes.
+      description: BAR or ROM BAR size in bytes.
     flags:
       type: int
       default: 0
       description: |
         BAR flags. 0 selects a 32-bit non-prefetchable memory BAR.  See the
-        PCIE_EP_FUNC_BAR_* flags in pcie_ep_func.h.
+        PCIE_EP_FUNC_BAR_* flags in pcie_ep_func.h.  Ignored for the
+        Expansion ROM BAR.
     phys-addr:
       type: int
       required: true
       description: |
-        Local address that accesses received on the BAR are translated to.
-        The address must fit in 32 bits.
+        Local address that accesses received on the BAR or ROM BAR are
+        translated to.  The address must fit in 32 bits.

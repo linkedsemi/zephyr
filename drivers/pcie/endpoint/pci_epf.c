@@ -21,7 +21,13 @@ struct pci_epf_config {
 static int pci_epf_apply_bar(const struct device *epc, uint8_t function,
 			     const struct pci_epf_bar *bar)
 {
-	int ret = pci_epf_set_bar(epc, function, bar);
+	int ret;
+
+	if (bar->bar == PCI_EPF_ROM_BAR) {
+		ret = pcie_ep_func_set_rom_bar(epc, function, bar->phys_addr, (uint32_t)bar->size);
+	} else {
+		ret = pci_epf_set_bar(epc, function, bar);
+	}
 
 	if (ret != 0) {
 		LOG_ERR("failed to configure BAR %u: %d", (unsigned int)bar->bar, ret);
@@ -77,7 +83,7 @@ BUILD_ASSERT(CONFIG_KERNEL_INIT_PRIORITY_DEVICE < 51,
 		}                                                                                  \
                                                                                                    \
 		ret = 0;                                                                           \
-		DT_INST_FOREACH_CHILD_SEP(inst, PCI_EPF_BAR_INIT, ;);                              \
+		DT_INST_FOREACH_CHILD_SEP(inst, PCI_EPF_BAR_INIT, (;));                            \
                                                                                                    \
 		return ret;                                                                        \
 	}                                                                                          \
