@@ -234,10 +234,11 @@ static int dwc_alloc_outbound_region(const struct dwc_pcie_ep_config *cfg,
 
 static void dwc_program_outbound_atu(const struct dwc_pcie_ep_config *cfg,
 				     struct dwc_pcie_ep_data *ctx, uint8_t function,
-				     uint32_t region, uint64_t local_addr, uint64_t pcie_addr,
-				     uint64_t size)
+				     enum pcie_ep_dwc_atu_type type, uint8_t code, uint32_t region,
+				     uint64_t local_addr, uint64_t pcie_addr, uint64_t size)
 {
 	uint64_t limit = local_addr + size - 1U;
+	uint32_t ctrl2 = DWC_PCIE_EP_IATU_REGION_EN;
 
 	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
 	sys_write32((uint32_t)local_addr, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_BASE(region));
@@ -246,10 +247,16 @@ static void dwc_program_outbound_atu(const struct dwc_pcie_ep_config *cfg,
 	sys_write32((uint32_t)pcie_addr, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_TARGET(region));
 	sys_write32((uint32_t)(pcie_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_TARGET(region));
 	sys_write32((uint32_t)(limit >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_LIMIT(region));
-	sys_write32(((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT) |
-			    DWC_PCIE_EP_IATU_TYPE_MEM,
+	sys_write32((uint32_t)type | ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT),
 		    cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL1(region));
-	sys_write32(DWC_PCIE_EP_IATU_REGION_EN, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
+
+	if (type == PCIE_EP_DWC_ATU_TYPE_MSG) {
+		ctrl2 |= DWC_PCIE_EP_IATU_HEADER_SUBSTITUTE_EN | code;
+	} else {
+		ctrl2 |= DWC_PCIE_EP_IATU_DMA_BYPASS;
+	}
+
+	sys_write32(ctrl2, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
 
 	ctx->regions[region].local_base = local_addr;
 	ctx->regions[region].size = size;
@@ -259,6 +266,7 @@ static void dwc_program_outbound_atu(const struct dwc_pcie_ep_config *cfg,
 
 static int dwc_set_outbound_atu_locked(const struct dwc_pcie_ep_config *cfg,
 				       struct dwc_pcie_ep_data *ctx, uint8_t function,
+				       enum pcie_ep_dwc_atu_type type, uint8_t code,
 				       uint64_t local_addr, uint64_t pcie_addr, uint64_t size)
 {
 	uint32_t region;
@@ -269,7 +277,8 @@ static int dwc_set_outbound_atu_locked(const struct dwc_pcie_ep_config *cfg,
 		return ret;
 	}
 
-	dwc_program_outbound_atu(cfg, ctx, function, region, local_addr, pcie_addr, size);
+	dwc_program_outbound_atu(cfg, ctx, function, type, code, region, local_addr, pcie_addr,
+				 size);
 
 	return 0;
 }
@@ -320,7 +329,8 @@ static int dwc_map_addr(const struct device *dev, uint8_t function, uint64_t pci
 	}
 
 	map_size = (uint64_t)map_pages * cfg->min_region_size;
-	ret = dwc_set_outbound_atu_locked(cfg, ctx, function, local_base, pcie_start, map_size);
+	ret = dwc_set_outbound_atu_locked(cfg, ctx, function, PCIE_EP_DWC_ATU_TYPE_MEM, 0U,
+					  local_base, pcie_start, map_size);
 
 	k_mutex_unlock(&ctx->lock);
 
@@ -770,7 +780,8 @@ static DEVICE_API(pcie_ep_func, dwc_pcie_ep_api) = {
 };
 /* clang-format on */
 
-int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function, uint64_t local_addr,
+int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function,
+				 enum pcie_ep_dwc_atu_type type, uint8_t code, uint64_t local_addr,
 				 uint64_t pcie_addr, uint64_t size)
 {
 	const struct dwc_pcie_ep_config *cfg;
@@ -788,6 +799,17 @@ int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function, uin
 		return -EINVAL;
 	}
 
+	switch (type) {
+	case PCIE_EP_DWC_ATU_TYPE_MEM:
+	case PCIE_EP_DWC_ATU_TYPE_IO:
+	case PCIE_EP_DWC_ATU_TYPE_CFG0:
+	case PCIE_EP_DWC_ATU_TYPE_CFG1:
+	case PCIE_EP_DWC_ATU_TYPE_MSG:
+		break;
+	default:
+		return -EINVAL;
+	}
+
 	if ((local_addr & ((uint64_t)cfg->min_region_size - 1U)) != 0U ||
 	    (pcie_addr & ((uint64_t)cfg->min_region_size - 1U)) != 0U ||
 	    (size & (cfg->min_region_size - 1U)) != 0U) {
@@ -799,7 +821,8 @@ int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function, uin
 	}
 
 	k_mutex_lock(&ctx->lock, K_FOREVER);
-	ret = dwc_set_outbound_atu_locked(cfg, ctx, function, local_addr, pcie_addr, size);
+	ret = dwc_set_outbound_atu_locked(cfg, ctx, function, type, code, local_addr, pcie_addr,
+					  size);
 	k_mutex_unlock(&ctx->lock);
 
 	return ret;

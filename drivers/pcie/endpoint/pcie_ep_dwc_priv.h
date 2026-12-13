@@ -120,6 +120,12 @@
 /** iATU control 2 region enable. */
 #define DWC_PCIE_EP_IATU_REGION_EN BIT(31)
 
+/** iATU control 2 outbound header substitution enable. */
+#define DWC_PCIE_EP_IATU_HEADER_SUBSTITUTE_EN BIT(23)
+
+/** iATU control 2 outbound DMA bypass. */
+#define DWC_PCIE_EP_IATU_DMA_BYPASS BIT(27)
+
 /** Type 0 configuration header offsets. */
 #define DWC_PCIE_EP_CONF_VENDOR_DEVICE  0x00U
 #define DWC_PCIE_EP_CONF_COMMAND_STATUS 0x04U
