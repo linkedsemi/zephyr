@@ -111,6 +111,14 @@ typedef int (*pcie_ep_func_api_set_bar)(const struct device *dev, uint8_t functi
 typedef int (*pcie_ep_func_api_clear_bar)(const struct device *dev, uint8_t function, uint8_t bar);
 
 /**
+ * @brief Type definition of PCIe EP API function for configuring the
+ *        Expansion ROM BAR of one function.
+ * See pcie_ep_func_set_rom_bar() for argument descriptions.
+ */
+typedef int (*pcie_ep_func_api_set_rom_bar)(const struct device *dev, uint8_t function,
+					    uint64_t phys_addr, uint32_t size);
+
+/**
  * @brief Type definition of PCIe EP API function for raising an interrupt from
  *        one function.
  * See pcie_ep_func_raise_irq() for argument descriptions.
@@ -152,6 +160,8 @@ __subsystem struct pcie_ep_func_driver_api {
 	pcie_ep_func_api_set_bar set_bar;
 	/** @driver_ops_optional @copybrief pcie_ep_func_clear_bar */
 	pcie_ep_func_api_clear_bar clear_bar;
+	/** @driver_ops_optional @copybrief pcie_ep_func_set_rom_bar */
+	pcie_ep_func_api_set_rom_bar set_rom_bar;
 	/** @driver_ops_optional @copybrief pcie_ep_func_raise_irq */
 	pcie_ep_func_api_raise_irq raise_irq;
 	/** @driver_ops_optional @copybrief pcie_ep_func_register_reset_cb */
@@ -380,6 +390,46 @@ static inline int pcie_ep_func_clear_bar(const struct device *dev, uint8_t funct
 
 	if (api->clear_bar != NULL) {
 		return api->clear_bar(dev, function, bar);
+	}
+
+	return -ENOTSUP;
+}
+
+/**
+ * @brief Configure the Expansion ROM BAR of one PCIe function.
+ *
+ * The ROM BAR size is advertised to the Host through the Expansion ROM BAR
+ * mask register and accesses received on the ROM BAR are translated to
+ * @p phys_addr through an inbound iATU region.  The Host assigns the PCI
+ * address of the ROM BAR during enumeration.
+ *
+ * @param dev       Pointer to the device structure for the driver instance
+ * @param function  PCIe function number
+ * @param phys_addr Local address that accesses to the ROM BAR are translated to
+ * @param size      ROM BAR size in bytes, must be a power of two
+ *
+ * @retval 0 Successful
+ * @retval -EINVAL Invalid function, size, or alignment
+ * @retval -ENOTSUP ROM BAR configuration is not supported by the driver
+ * @retval -EBUSY No inbound iATU region is available
+ */
+static inline int pcie_ep_func_set_rom_bar(const struct device *dev, uint8_t function,
+					   uint64_t phys_addr, uint32_t size)
+{
+	const struct pcie_ep_func_driver_api *api;
+
+	if (function >= PCIE_EP_FUNC_MAX) {
+		return -EINVAL;
+	}
+
+	if (!pcie_ep_func_is_supported(dev)) {
+		return -ENOTSUP;
+	}
+
+	api = DEVICE_API_GET(pcie_ep_func, dev);
+
+	if (api->set_rom_bar != NULL) {
+		return api->set_rom_bar(dev, function, phys_addr, size);
 	}
 
 	return -ENOTSUP;

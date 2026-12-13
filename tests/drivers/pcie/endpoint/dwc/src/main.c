@@ -54,6 +54,10 @@ ZTEST(dwc_pcie_ep, test_bar_validation)
 	zassert_equal(pcie_ep_func_set_bar(dev, 0, 0, 0x100800, 0x10000, 0), -EINVAL,
 		      "unaligned BAR target was accepted");
 	zassert_equal(pcie_ep_func_clear_bar(dev, 8, 0), -EINVAL, "invalid function was accepted");
+	zassert_equal(pcie_ep_func_set_rom_bar(dev, 8, 0x100000, 0x1000), -EINVAL,
+		      "invalid function was accepted");
+	zassert_equal(pcie_ep_func_set_rom_bar(dev, 0, 0x100000, 0), -EINVAL,
+		      "zero-sized ROM BAR was accepted");
 }
 
 ZTEST_SUITE(dwc_pcie_ep, NULL, NULL, NULL, NULL, NULL);

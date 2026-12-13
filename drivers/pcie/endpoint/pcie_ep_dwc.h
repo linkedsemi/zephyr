@@ -108,6 +108,9 @@
 /** iATU control 2 BAR number shift. */
 #define DWC_PCIE_EP_IATU_BAR_NUM_SHIFT 8U
 
+/** iATU BAR number of the Expansion ROM BAR. */
+#define DWC_PCIE_EP_IATU_ROM_BAR_NUM 6U
+
 /** iATU control 2 function number match enable. */
 #define DWC_PCIE_EP_IATU_FUNC_NUM_MATCH_EN BIT(19)
 
@@ -123,6 +126,10 @@
 #define DWC_PCIE_EP_CONF_CLASS_REVISION 0x08U
 #define DWC_PCIE_EP_CONF_HEADER_TYPE    0x0CU
 #define DWC_PCIE_EP_CONF_BAR0           0x10U
+#define DWC_PCIE_EP_CONF_ROM_BAR        0x30U
+
+/** Expansion ROM BAR: address decode enable. */
+#define DWC_PCIE_EP_ROM_BAR_EN BIT(0)
 
 /** Header type bit 7: multifunction device. */
 #define DWC_PCIE_EP_CONF_HEADER_TYPE_MF BIT(23)
