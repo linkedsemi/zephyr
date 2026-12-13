@@ -3,15 +3,15 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Register definitions for the Synopsys DesignWare PCIe endpoint controller.
+ * Register definitions for the Linkedsemi DWC PCIe endpoint controller.
  *
  * The controller exposes one 64 KiB DBI window per physical function.  The
  * iATU and the optional embedded DMA block are located at fixed offsets from
  * the first DBI window.
  */
 
-#ifndef ZEPHYR_DRIVERS_PCIE_ENDPOINT_PCIE_EP_DWC_H_
-#define ZEPHYR_DRIVERS_PCIE_ENDPOINT_PCIE_EP_DWC_H_
+#ifndef ZEPHYR_DRIVERS_PCIE_ENDPOINT_PCIE_EP_DWC_PRIV_H_
+#define ZEPHYR_DRIVERS_PCIE_ENDPOINT_PCIE_EP_DWC_PRIV_H_
 
 #include <stdint.h>
 
@@ -171,4 +171,4 @@
 #define DWC_PCIE_EP_REBAR_SIZE_SHIFT 20U
 #define DWC_PCIE_EP_REBAR_CAP_SHIFT  4U
 
-#endif /* ZEPHYR_DRIVERS_PCIE_ENDPOINT_PCIE_EP_DWC_H_ */
+#endif /* ZEPHYR_DRIVERS_PCIE_ENDPOINT_PCIE_EP_DWC_PRIV_H_ */

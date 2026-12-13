@@ -14,13 +14,14 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/drivers/pcie/endpoint/pcie_ep_dwc.h>
 #include <zephyr/drivers/pcie/endpoint/pcie_ep_func.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/sys_io.h>
 #include <zephyr/sys/util.h>
 
-#include "pcie_ep_dwc.h"
+#include "pcie_ep_dwc_priv.h"
 
 LOG_MODULE_REGISTER(dwc_pcie_ep, CONFIG_PCIE_EP_LOG_LEVEL);
 
@@ -33,7 +34,7 @@ LOG_MODULE_REGISTER(dwc_pcie_ep, CONFIG_PCIE_EP_LOG_LEVEL);
 
 struct dwc_pcie_ep_region {
 	uint64_t local_base;
-	uint32_t size;
+	uint64_t size;
 	uint8_t function;
 	bool in_use;
 };
@@ -58,7 +59,7 @@ struct dwc_pcie_ep_rom {
 };
 
 struct dwc_pcie_ep_data {
-	struct k_spinlock lock;
+	struct k_mutex lock;
 	struct dwc_pcie_ep_region regions[DWC_PCIE_EP_MAX_OUTBOUND_REGIONS];
 	uint32_t inbound_used[DWC_PCIE_EP_INBOUND_WORDS];
 	struct dwc_pcie_ep_bar bars[DWC_PCIE_EP_MAX_FUNCTIONS][PCIE_EP_FUNC_NUM_BARS];
@@ -177,7 +178,6 @@ static int dwc_conf_write(const struct device *dev, uint8_t function, uint32_t o
 {
 	const struct dwc_pcie_ep_config *cfg = dev->config;
 	struct dwc_pcie_ep_data *ctx = dev->data;
-	k_spinlock_key_t key;
 	uint32_t misc;
 
 	if (function >= cfg->num_functions || offset >= DWC_PCIE_EP_CONF_SIZE ||
@@ -185,7 +185,7 @@ static int dwc_conf_write(const struct device *dev, uint8_t function, uint32_t o
 		return -EINVAL;
 	}
 
-	key = k_spin_lock(&ctx->lock);
+	k_mutex_lock(&ctx->lock, K_FOREVER);
 
 	misc = sys_read32(cfg->dbi + DWC_PCIE_EP_MISC_CONTROL_1_OFF);
 	sys_write32(misc | DWC_PCIE_EP_DBI_RO_WR_EN, cfg->dbi + DWC_PCIE_EP_MISC_CONTROL_1_OFF);
@@ -194,27 +194,84 @@ static int dwc_conf_write(const struct device *dev, uint8_t function, uint32_t o
 
 	sys_write32(misc, cfg->dbi + DWC_PCIE_EP_MISC_CONTROL_1_OFF);
 
-	k_spin_unlock(&ctx->lock, key);
+	k_mutex_unlock(&ctx->lock);
 
 	return 0;
 }
 
-static int dwc_alloc_region(const struct dwc_pcie_ep_config *cfg, struct dwc_pcie_ep_data *data)
+static int dwc_alloc_outbound_region(const struct dwc_pcie_ep_config *cfg,
+				     const struct dwc_pcie_ep_data *ctx, uint64_t local_addr,
+				     uint64_t size, uint32_t *region)
 {
-	for (uint8_t idx = 0U; idx < DWC_PCIE_EP_MAX_OUTBOUND_REGIONS; idx++) {
-		if (data->regions[idx].in_use) {
+	int free_region = -1;
+
+	for (uint32_t idx = 0U; idx < DWC_PCIE_EP_MAX_OUTBOUND_REGIONS; idx++) {
+		const struct dwc_pcie_ep_region *used = &ctx->regions[idx];
+
+		if (used->in_use) {
+			if (local_addr < used->local_base + used->size &&
+			    used->local_base < local_addr + size) {
+				return -EADDRINUSE;
+			}
+
 			continue;
 		}
 
-		if ((sys_read32(cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(idx)) &
-		     DWC_PCIE_EP_IATU_REGION_EN) != 0U) {
-			continue;
+		if (free_region < 0 && (sys_read32(cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(idx)) &
+					DWC_PCIE_EP_IATU_REGION_EN) == 0U) {
+			free_region = (int)idx;
 		}
-
-		return (int)idx;
 	}
 
-	return -EBUSY;
+	if (free_region < 0) {
+		return -EBUSY;
+	}
+
+	*region = (uint32_t)free_region;
+
+	return 0;
+}
+
+static void dwc_program_outbound_atu(const struct dwc_pcie_ep_config *cfg,
+				     struct dwc_pcie_ep_data *ctx, uint8_t function,
+				     uint32_t region, uint64_t local_addr, uint64_t pcie_addr,
+				     uint64_t size)
+{
+	uint64_t limit = local_addr + size - 1U;
+
+	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
+	sys_write32((uint32_t)local_addr, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_BASE(region));
+	sys_write32((uint32_t)(local_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_BASE(region));
+	sys_write32((uint32_t)limit, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LIMIT(region));
+	sys_write32((uint32_t)pcie_addr, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_TARGET(region));
+	sys_write32((uint32_t)(pcie_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_TARGET(region));
+	sys_write32((uint32_t)(limit >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_LIMIT(region));
+	sys_write32(((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT) |
+			    DWC_PCIE_EP_IATU_TYPE_MEM,
+		    cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL1(region));
+	sys_write32(DWC_PCIE_EP_IATU_REGION_EN, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
+
+	ctx->regions[region].local_base = local_addr;
+	ctx->regions[region].size = size;
+	ctx->regions[region].function = function;
+	ctx->regions[region].in_use = true;
+}
+
+static int dwc_set_outbound_atu_locked(const struct dwc_pcie_ep_config *cfg,
+				       struct dwc_pcie_ep_data *ctx, uint8_t function,
+				       uint64_t local_addr, uint64_t pcie_addr, uint64_t size)
+{
+	uint32_t region;
+	int ret;
+
+	ret = dwc_alloc_outbound_region(cfg, ctx, local_addr, size, &region);
+	if (ret != 0) {
+		return ret;
+	}
+
+	dwc_program_outbound_atu(cfg, ctx, function, region, local_addr, pcie_addr, size);
+
+	return 0;
 }
 
 static int dwc_map_addr(const struct device *dev, uint8_t function, uint64_t pcie_addr,
@@ -226,13 +283,11 @@ static int dwc_map_addr(const struct device *dev, uint8_t function, uint64_t pci
 	uint64_t local_base = 0U;
 	uint64_t map_size;
 	uint64_t mapped_size;
-	uint64_t limit;
 	uint32_t offset;
 	uint32_t request_pages;
 	uint32_t map_pages = 0U;
 	uint32_t max_pages;
-	int region;
-	k_spinlock_key_t key;
+	int ret;
 
 	if (function >= cfg->num_functions || size == 0U) {
 		return -EINVAL;
@@ -257,44 +312,24 @@ static int dwc_map_addr(const struct device *dev, uint8_t function, uint64_t pci
 		return -ENOMEM;
 	}
 
-	key = k_spin_lock(&ctx->lock);
+	k_mutex_lock(&ctx->lock, K_FOREVER);
 
 	if (dwc_find_outbound_extent(cfg, ctx, request_pages, &local_base, &map_pages) != 0) {
-		k_spin_unlock(&ctx->lock, key);
+		k_mutex_unlock(&ctx->lock);
 		return -ENOMEM;
 	}
 
 	map_size = (uint64_t)map_pages * cfg->min_region_size;
-	mapped_size = MIN((uint64_t)size, map_size - offset);
+	ret = dwc_set_outbound_atu_locked(cfg, ctx, function, local_base, pcie_start, map_size);
 
-	region = dwc_alloc_region(cfg, ctx);
-	if (region < 0) {
-		k_spin_unlock(&ctx->lock, key);
-		return region;
+	k_mutex_unlock(&ctx->lock);
+
+	if (ret != 0) {
+		return ret;
 	}
 
-	limit = local_base + map_size - 1U;
+	mapped_size = MIN((uint64_t)size, map_size - offset);
 	*mapped_addr = local_base + offset;
-
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
-	sys_write32((uint32_t)local_base, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_BASE(region));
-	sys_write32((uint32_t)(local_base >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_BASE(region));
-	sys_write32((uint32_t)limit, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LIMIT(region));
-	sys_write32((uint32_t)pcie_start, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_TARGET(region));
-	sys_write32((uint32_t)(pcie_start >> 32),
-		    cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_TARGET(region));
-	sys_write32((uint32_t)(limit >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_LIMIT(region));
-	sys_write32(((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT) |
-			    DWC_PCIE_EP_IATU_TYPE_MEM,
-		    cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL1(region));
-	sys_write32(DWC_PCIE_EP_IATU_REGION_EN, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
-
-	ctx->regions[region].local_base = local_base;
-	ctx->regions[region].size = (uint32_t)map_size;
-	ctx->regions[region].function = function;
-	ctx->regions[region].in_use = true;
-
-	k_spin_unlock(&ctx->lock, key);
 
 	LOG_DBG("function %u mapped host 0x%llx to local 0x%llx (%u bytes)", function, pcie_addr,
 		*mapped_addr, (uint32_t)mapped_size);
@@ -306,14 +341,13 @@ static void dwc_unmap_addr(const struct device *dev, uint8_t function, uint64_t 
 {
 	const struct dwc_pcie_ep_config *cfg = dev->config;
 	struct dwc_pcie_ep_data *ctx = dev->data;
-	k_spinlock_key_t key;
 	bool found = false;
 
 	if (function >= cfg->num_functions) {
 		return;
 	}
 
-	key = k_spin_lock(&ctx->lock);
+	k_mutex_lock(&ctx->lock, K_FOREVER);
 
 	for (uint8_t idx = 0U; idx < DWC_PCIE_EP_MAX_OUTBOUND_REGIONS; idx++) {
 		struct dwc_pcie_ep_region *region = &ctx->regions[idx];
@@ -330,7 +364,7 @@ static void dwc_unmap_addr(const struct device *dev, uint8_t function, uint64_t 
 		break;
 	}
 
-	k_spin_unlock(&ctx->lock, key);
+	k_mutex_unlock(&ctx->lock);
 
 	if (!found) {
 		LOG_WRN("no mapping for 0x%llx", mapped_addr);
@@ -425,7 +459,6 @@ static int dwc_set_bar(const struct device *dev, uint8_t function, uint8_t bar, 
 	uint32_t func_offset;
 	uint32_t type;
 	uint32_t window;
-	k_spinlock_key_t key;
 	int ret;
 
 	if (function >= cfg->num_functions || bar >= PCIE_EP_FUNC_NUM_BARS || size == 0U ||
@@ -449,11 +482,11 @@ static int dwc_set_bar(const struct device *dev, uint8_t function, uint8_t bar, 
 	conf_bar = DWC_PCIE_EP_CONF_BAR0 + (4U * bar);
 	dbi2 = cfg->dbi + DWC_PCIE_EP_DBI2_OFFSET + func_offset;
 
-	key = k_spin_lock(&ctx->lock);
+	k_mutex_lock(&ctx->lock, K_FOREVER);
 
 	if (bar_state->atu != 0U) {
 		if (bar_state->size != size || bar_state->flags != flags) {
-			k_spin_unlock(&ctx->lock, key);
+			k_mutex_unlock(&ctx->lock);
 			return -EINVAL;
 		}
 
@@ -467,19 +500,19 @@ static int dwc_set_bar(const struct device *dev, uint8_t function, uint8_t bar, 
 		if (ret == 0) {
 			ret = dwc_rebar_cap(size, &rebar_cap);
 			if (ret != 0) {
-				k_spin_unlock(&ctx->lock, key);
+				k_mutex_unlock(&ctx->lock);
 				return ret;
 			}
 
 			resizable = true;
 		} else if (ret != -ENOENT) {
-			k_spin_unlock(&ctx->lock, key);
+			k_mutex_unlock(&ctx->lock);
 			return ret;
 		}
 
 		ret = dwc_alloc_inbound_window(ctx);
 		if (ret < 0) {
-			k_spin_unlock(&ctx->lock, key);
+			k_mutex_unlock(&ctx->lock);
 			return ret;
 		}
 
@@ -527,7 +560,7 @@ static int dwc_set_bar(const struct device *dev, uint8_t function, uint8_t bar, 
 
 	bar_state->atu = window + 1U;
 
-	k_spin_unlock(&ctx->lock, key);
+	k_mutex_unlock(&ctx->lock);
 
 	return 0;
 }
@@ -540,7 +573,6 @@ static int dwc_clear_bar(const struct device *dev, uint8_t function, uint8_t bar
 	uint32_t conf_bar;
 	uint32_t func_offset;
 	uint32_t window;
-	k_spinlock_key_t key;
 
 	if (function >= cfg->num_functions || bar >= PCIE_EP_FUNC_NUM_BARS) {
 		return -EINVAL;
@@ -550,10 +582,10 @@ static int dwc_clear_bar(const struct device *dev, uint8_t function, uint8_t bar
 	func_offset = (uint32_t)function * DWC_PCIE_EP_PF_STRIDE;
 	conf_bar = DWC_PCIE_EP_CONF_BAR0 + (4U * bar);
 
-	key = k_spin_lock(&ctx->lock);
+	k_mutex_lock(&ctx->lock, K_FOREVER);
 
 	if (bar_state->atu == 0U) {
-		k_spin_unlock(&ctx->lock, key);
+		k_mutex_unlock(&ctx->lock);
 		return 0;
 	}
 
@@ -576,7 +608,7 @@ static int dwc_clear_bar(const struct device *dev, uint8_t function, uint8_t bar
 	bar_state->flags = 0U;
 	bar_state->size = 0U;
 
-	k_spin_unlock(&ctx->lock, key);
+	k_mutex_unlock(&ctx->lock);
 
 	return 0;
 }
@@ -590,7 +622,6 @@ static int dwc_set_rom_bar(const struct device *dev, uint8_t function, uint64_t 
 	mm_reg_t dbi2;
 	uint32_t func_offset;
 	uint32_t window;
-	k_spinlock_key_t key;
 	int ret;
 
 	if (function >= cfg->num_functions || size == 0U || (size & (size - 1U)) != 0U) {
@@ -606,11 +637,11 @@ static int dwc_set_rom_bar(const struct device *dev, uint8_t function, uint64_t 
 	dbi2 = cfg->dbi + DWC_PCIE_EP_DBI2_OFFSET + func_offset;
 	rom_state = &ctx->rom[function];
 
-	key = k_spin_lock(&ctx->lock);
+	k_mutex_lock(&ctx->lock, K_FOREVER);
 
 	if (rom_state->atu != 0U) {
 		if (rom_state->size != size) {
-			k_spin_unlock(&ctx->lock, key);
+			k_mutex_unlock(&ctx->lock);
 			return -EINVAL;
 		}
 
@@ -618,7 +649,7 @@ static int dwc_set_rom_bar(const struct device *dev, uint8_t function, uint64_t 
 	} else {
 		ret = dwc_alloc_inbound_window(ctx);
 		if (ret < 0) {
-			k_spin_unlock(&ctx->lock, key);
+			k_mutex_unlock(&ctx->lock);
 			return ret;
 		}
 
@@ -646,7 +677,7 @@ static int dwc_set_rom_bar(const struct device *dev, uint8_t function, uint64_t 
 
 	rom_state->atu = window + 1U;
 
-	k_spin_unlock(&ctx->lock, key);
+	k_mutex_unlock(&ctx->lock);
 
 	return 0;
 }
@@ -673,8 +704,11 @@ static int dwc_register_reset_cb(const struct device *dev, uint8_t function, enu
 static int dwc_pcie_ep_init(const struct device *dev)
 {
 	const struct dwc_pcie_ep_config *cfg = dev->config;
+	struct dwc_pcie_ep_data *ctx = dev->data;
 	uint32_t header;
 	int ret;
+
+	k_mutex_init(&ctx->lock);
 
 	if (cfg->num_functions == 0U || cfg->num_functions > DWC_PCIE_EP_MAX_FUNCTIONS) {
 		LOG_ERR("invalid number of functions: %u", cfg->num_functions);
@@ -735,6 +769,41 @@ static DEVICE_API(pcie_ep_func, dwc_pcie_ep_api) = {
 	.register_reset_cb = dwc_register_reset_cb,
 };
 /* clang-format on */
+
+int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function, uint64_t local_addr,
+				 uint64_t pcie_addr, uint64_t size)
+{
+	const struct dwc_pcie_ep_config *cfg;
+	struct dwc_pcie_ep_data *ctx;
+	int ret;
+
+	if (dev == NULL || dev->api != &dwc_pcie_ep_api) {
+		return -ENOTSUP;
+	}
+
+	cfg = dev->config;
+	ctx = dev->data;
+
+	if (function >= cfg->num_functions || size == 0U) {
+		return -EINVAL;
+	}
+
+	if ((local_addr & ((uint64_t)cfg->min_region_size - 1U)) != 0U ||
+	    (pcie_addr & ((uint64_t)cfg->min_region_size - 1U)) != 0U ||
+	    (size & (cfg->min_region_size - 1U)) != 0U) {
+		return -EINVAL;
+	}
+
+	if (local_addr > (UINT64_MAX - size + 1U) || pcie_addr > (UINT64_MAX - size + 1U)) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&ctx->lock, K_FOREVER);
+	ret = dwc_set_outbound_atu_locked(cfg, ctx, function, local_addr, pcie_addr, size);
+	k_mutex_unlock(&ctx->lock);
+
+	return ret;
+}
 
 #define DWC_PCIE_EP_INIT(inst)                                                                     \
 	static struct dwc_pcie_ep_data dwc_pcie_ep_data_##inst;                                    \
