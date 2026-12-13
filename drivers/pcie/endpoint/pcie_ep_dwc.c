@@ -64,6 +64,7 @@ struct dwc_pcie_ep_data {
 	uint32_t inbound_used[DWC_PCIE_EP_INBOUND_WORDS];
 	struct dwc_pcie_ep_bar bars[DWC_PCIE_EP_MAX_FUNCTIONS][PCIE_EP_FUNC_NUM_BARS];
 	struct dwc_pcie_ep_rom rom[DWC_PCIE_EP_MAX_FUNCTIONS];
+	uint8_t msgd_atu;
 };
 
 static int dwc_find_outbound_extent(const struct dwc_pcie_ep_config *cfg,
@@ -826,6 +827,97 @@ int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function,
 	k_mutex_unlock(&ctx->lock);
 
 	return ret;
+}
+
+static int dwc_set_msgd_inbound_atu_locked(const struct dwc_pcie_ep_config *cfg,
+					   struct dwc_pcie_ep_data *ctx, uint64_t target_addr,
+					   uint32_t cbuf_size, uint8_t cbuf_incr)
+{
+	uint64_t limit = target_addr + cbuf_size - 1U;
+	uint32_t window;
+	int ret;
+
+	if (ctx->msgd_atu == 0U) {
+		ret = dwc_alloc_inbound_window(ctx);
+		if (ret < 0) {
+			return ret;
+		}
+
+		window = (uint32_t)ret;
+		ctx->msgd_atu = (uint8_t)(window + 1U);
+	} else {
+		window = ctx->msgd_atu - 1U;
+	}
+
+	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_BASE(window));
+	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_BASE(window));
+	sys_write32((uint32_t)target_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_TARGET(window));
+	sys_write32((uint32_t)(target_addr >> 32),
+		    cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_TARGET(window));
+	sys_write32((uint32_t)(limit >> 32), cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_LIMIT(window));
+	sys_write32(((uint32_t)limit & ~DWC_PCIE_EP_IATU_CBUF_INCR_MASK) | cbuf_incr,
+		    cfg->dbi + DWC_PCIE_EP_IATU_IN_LIMIT(window));
+	sys_write32(PCIE_EP_DWC_ATU_TYPE_MSG, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL1(window));
+	sys_write32(DWC_PCIE_EP_IATU_REGION_EN | DWC_PCIE_EP_IATU_IN_FUZZY_TYPE_MATCH_EN |
+			    DWC_PCIE_EP_IATU_IN_SINGLE_ADDR_LOC_TRANS_EN |
+			    DWC_PCIE_EP_IATU_IN_MSG_TYPE_MATCH_EN,
+		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+
+	return 0;
+}
+
+int pcie_ep_dwc_set_msgd_inbound_atu(const struct device *dev, uint64_t target_addr,
+				     uint32_t cbuf_size, enum pcie_ep_dwc_cbuf_incr cbuf_incr)
+{
+	const struct dwc_pcie_ep_config *cfg;
+	struct dwc_pcie_ep_data *ctx;
+	int ret;
+
+	if (dev == NULL || dev->api != &dwc_pcie_ep_api) {
+		return -ENOTSUP;
+	}
+
+	if (cbuf_size == 0U || target_addr > (UINT64_MAX - cbuf_size + 1U) ||
+	    (uint32_t)cbuf_incr > DWC_PCIE_EP_CBUF_INCR_MAX) {
+		return -EINVAL;
+	}
+
+	cfg = dev->config;
+	ctx = dev->data;
+
+	k_mutex_lock(&ctx->lock, K_FOREVER);
+	ret = dwc_set_msgd_inbound_atu_locked(cfg, ctx, target_addr, cbuf_size, (uint8_t)cbuf_incr);
+	k_mutex_unlock(&ctx->lock);
+
+	return ret;
+}
+
+int pcie_ep_dwc_clear_msgd_inbound_atu(const struct device *dev)
+{
+	const struct dwc_pcie_ep_config *cfg;
+	struct dwc_pcie_ep_data *ctx;
+
+	if (dev == NULL || dev->api != &dwc_pcie_ep_api) {
+		return -ENOTSUP;
+	}
+
+	cfg = dev->config;
+	ctx = dev->data;
+
+	k_mutex_lock(&ctx->lock, K_FOREVER);
+
+	if (ctx->msgd_atu != 0U) {
+		uint32_t window = ctx->msgd_atu - 1U;
+
+		sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+		dwc_free_inbound_window(ctx, window);
+		ctx->msgd_atu = 0U;
+	}
+
+	k_mutex_unlock(&ctx->lock);
+
+	return 0;
 }
 
 #define DWC_PCIE_EP_INIT(inst)                                                                     \

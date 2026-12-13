@@ -87,11 +87,23 @@
 /** iATU inbound region N control 2 register. */
 #define DWC_PCIE_EP_IATU_IN_CTRL2(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x004U)
 
+/** iATU inbound region N lower base address register. */
+#define DWC_PCIE_EP_IATU_IN_LWR_BASE(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x008U)
+
+/** iATU inbound region N upper base address register. */
+#define DWC_PCIE_EP_IATU_IN_UP_BASE(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x00CU)
+
+/** iATU inbound region N limit address register. */
+#define DWC_PCIE_EP_IATU_IN_LIMIT(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x010U)
+
 /** iATU inbound region N lower target address register. */
 #define DWC_PCIE_EP_IATU_IN_LWR_TARGET(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x014U)
 
 /** iATU inbound region N upper target address register. */
 #define DWC_PCIE_EP_IATU_IN_UP_TARGET(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x018U)
+
+/** iATU inbound region N upper limit address register. */
+#define DWC_PCIE_EP_IATU_IN_UP_LIMIT(n) (DWC_PCIE_EP_IATU_IN_CTRL1(n) + 0x020U)
 
 /** iATU control 1 type: memory request. */
 #define DWC_PCIE_EP_IATU_TYPE_MEM 0x0U
@@ -125,6 +137,21 @@
 
 /** iATU control 2 outbound DMA bypass. */
 #define DWC_PCIE_EP_IATU_DMA_BYPASS BIT(27)
+
+/** iATU control 2 inbound fuzzy type match enable. */
+#define DWC_PCIE_EP_IATU_IN_FUZZY_TYPE_MATCH_EN BIT(27)
+
+/** iATU control 2 inbound single address location translation enable. */
+#define DWC_PCIE_EP_IATU_IN_SINGLE_ADDR_LOC_TRANS_EN BIT(23)
+
+/** iATU control 2 inbound message type match enable. */
+#define DWC_PCIE_EP_IATU_IN_MSG_TYPE_MATCH_EN BIT(13)
+
+/** iATU inbound limit: circular buffer increment mask. */
+#define DWC_PCIE_EP_IATU_CBUF_INCR_MASK 0xFU
+
+/** Maximum circular buffer increment code. */
+#define DWC_PCIE_EP_CBUF_INCR_MAX 12U
 
 /** Type 0 configuration header offsets. */
 #define DWC_PCIE_EP_CONF_VENDOR_DEVICE  0x00U

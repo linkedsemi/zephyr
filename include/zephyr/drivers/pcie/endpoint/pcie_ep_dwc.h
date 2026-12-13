@@ -34,6 +34,25 @@ enum pcie_ep_dwc_atu_type {
 	PCIE_EP_DWC_ATU_TYPE_MSG = 0x10,
 };
 
+/** Inbound message circular buffer increment.  The increment size is
+ *  2 << value bytes.
+ */
+enum pcie_ep_dwc_cbuf_incr {
+	PCIE_EP_DWC_CBUF_INCR_0 = 0,
+	PCIE_EP_DWC_CBUF_INCR_4 = 1,
+	PCIE_EP_DWC_CBUF_INCR_8 = 2,
+	PCIE_EP_DWC_CBUF_INCR_16 = 3,
+	PCIE_EP_DWC_CBUF_INCR_32 = 4,
+	PCIE_EP_DWC_CBUF_INCR_64 = 5,
+	PCIE_EP_DWC_CBUF_INCR_128 = 6,
+	PCIE_EP_DWC_CBUF_INCR_256 = 7,
+	PCIE_EP_DWC_CBUF_INCR_512 = 8,
+	PCIE_EP_DWC_CBUF_INCR_1024 = 9,
+	PCIE_EP_DWC_CBUF_INCR_2048 = 10,
+	PCIE_EP_DWC_CBUF_INCR_4096 = 11,
+	PCIE_EP_DWC_CBUF_INCR_8192 = 12,
+};
+
 /**
  * @brief Program an outbound iATU region.
  *
@@ -62,6 +81,40 @@ enum pcie_ep_dwc_atu_type {
 int pcie_ep_dwc_set_outbound_atu(const struct device *dev, uint8_t function,
 				 enum pcie_ep_dwc_atu_type type, uint8_t code, uint64_t local_addr,
 				 uint64_t pcie_addr, uint64_t size);
+
+/**
+ * @brief Set up the inbound message circular buffer region.
+ *
+ * Programs an inbound iATU region in message mode to translate received
+ * messages into a circular buffer at @p target_addr.  A subsequent call
+ * updates the existing region.
+ *
+ * Must be called from thread context.
+ *
+ * @param dev         DWC endpoint controller device
+ * @param target_addr Local base address of the circular buffer
+ * @param cbuf_size   Circular buffer size in bytes
+ * @param cbuf_incr   Circular buffer increment code
+ *
+ * @retval 0 Successful
+ * @retval -EINVAL Invalid size, address, or increment
+ * @retval -ENOTSUP Device is not a DWC endpoint controller
+ * @retval -EBUSY No inbound iATU region is available
+ */
+int pcie_ep_dwc_set_msgd_inbound_atu(const struct device *dev, uint64_t target_addr,
+				     uint32_t cbuf_size, enum pcie_ep_dwc_cbuf_incr cbuf_incr);
+
+/**
+ * @brief Disable the inbound message circular buffer region.
+ *
+ * Must be called from thread context.
+ *
+ * @param dev DWC endpoint controller device
+ *
+ * @retval 0 Successful
+ * @retval -ENOTSUP Device is not a DWC endpoint controller
+ */
+int pcie_ep_dwc_clear_msgd_inbound_atu(const struct device *dev);
 
 /** @} */
 
