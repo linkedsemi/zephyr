@@ -36,20 +36,37 @@ static int pci_epf_apply_bar(const struct device *epc, uint8_t function,
 	return ret;
 }
 
-#define PCI_EPF_BAR_INIT(child)                                                                    \
-	do {                                                                                       \
-		const struct pci_epf_bar bar = {                                                   \
-			.bar = DT_PROP(child, bar),                                                \
-			.flags = DT_PROP(child, flags),                                            \
-			.phys_addr = DT_PROP(child, phys_addr),                                    \
-			.size = DT_PROP(child, size),                                              \
-		};                                                                                 \
-                                                                                                   \
-		bar_ret = pci_epf_apply_bar(cfg->epc, cfg->function, &bar);                        \
-		if (bar_ret != 0 && ret == 0) {                                                    \
-			ret = bar_ret;                                                             \
-		}                                                                                  \
-	} while (0)
+static int pci_epf_init_common(const struct device *dev, const struct pci_epf_bar *bars,
+			       size_t num_bars)
+{
+	const struct pci_epf_config *cfg = dev->config;
+	int ret;
+
+	if (!device_is_ready(cfg->epc)) {
+		LOG_ERR("endpoint controller is not ready");
+		return -ENODEV;
+	}
+
+	if (!pcie_ep_func_is_supported(cfg->epc)) {
+		LOG_ERR("endpoint controller does not implement pcie_ep_func");
+		return -ENOTSUP;
+	}
+
+	ret = pci_epf_write_header(cfg->epc, cfg->function, &cfg->header);
+	if (ret != 0) {
+		LOG_ERR("failed to write configuration header: %d", ret);
+		return ret;
+	}
+
+	for (size_t i = 0U; i < num_bars; i++) {
+		ret = pci_epf_apply_bar(cfg->epc, cfg->function, &bars[i]);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+
+	return 0;
+}
 
 /*
  * The endpoint controller is initialized at the default device priority.
@@ -59,33 +76,22 @@ static int pci_epf_apply_bar(const struct device *epc, uint8_t function,
 BUILD_ASSERT(CONFIG_KERNEL_INIT_PRIORITY_DEVICE < 51,
 	     "PCI endpoint function must be initialized after the controller");
 
+#define PCI_EPF_BAR_DECL(child)                                                                    \
+	{                                                                                          \
+		.bar = DT_PROP(child, bar),                                                        \
+		.flags = DT_PROP(child, flags),                                                    \
+		.phys_addr = DT_PROP(child, phys_addr),                                            \
+		.size = DT_PROP(child, size),                                                      \
+	},
+
 #define PCI_EPF_INIT(inst)                                                                         \
+	static const struct pci_epf_bar pci_epf_bars_##inst[] = {                                  \
+		DT_INST_FOREACH_CHILD(inst, PCI_EPF_BAR_DECL)};                                    \
+                                                                                                   \
 	static int pci_epf_init_##inst(const struct device *dev)                                   \
 	{                                                                                          \
-		const struct pci_epf_config *cfg = dev->config;                                    \
-		int bar_ret;                                                                       \
-		int ret;                                                                           \
-                                                                                                   \
-		if (!device_is_ready(cfg->epc)) {                                                  \
-			LOG_ERR("endpoint controller is not ready");                               \
-			return -ENODEV;                                                            \
-		}                                                                                  \
-                                                                                                   \
-		if (!pcie_ep_func_is_supported(cfg->epc)) {                                        \
-			LOG_ERR("endpoint controller does not implement pcie_ep_func");            \
-			return -ENOTSUP;                                                           \
-		}                                                                                  \
-                                                                                                   \
-		ret = pci_epf_write_header(cfg->epc, cfg->function, &cfg->header);                 \
-		if (ret != 0) {                                                                    \
-			LOG_ERR("failed to write configuration header: %d", ret);                  \
-			return ret;                                                                \
-		}                                                                                  \
-                                                                                                   \
-		ret = 0;                                                                           \
-		DT_INST_FOREACH_CHILD_SEP(inst, PCI_EPF_BAR_INIT, (;));                            \
-                                                                                                   \
-		return ret;                                                                        \
+		return pci_epf_init_common(dev, pci_epf_bars_##inst,                               \
+					   ARRAY_SIZE(pci_epf_bars_##inst));                       \
 	}                                                                                          \
                                                                                                    \
 	static const struct pci_epf_config pci_epf_config_##inst = {                               \
