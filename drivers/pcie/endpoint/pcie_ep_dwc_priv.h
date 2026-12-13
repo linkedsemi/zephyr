@@ -111,6 +111,9 @@
 /** iATU control 1 type: I/O request. */
 #define DWC_PCIE_EP_IATU_TYPE_IO 0x2U
 
+/** iATU control 1: allow a region larger than 4 GB. */
+#define DWC_PCIE_EP_IATU_INCREASE_REGION_SIZE BIT(13)
+
 /** iATU control 1 function number shift. */
 #define DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT 20U
 

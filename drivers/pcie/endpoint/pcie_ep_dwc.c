@@ -145,6 +145,23 @@ static void dwc_free_inbound_window(struct dwc_pcie_ep_data *data, uint32_t wind
 	data->inbound_used[window / 32U] &= ~BIT(window % 32U);
 }
 
+static void dwc_program_inbound_atu(const struct dwc_pcie_ep_config *cfg, uint32_t window,
+				    uint32_t ctrl1, uint32_t ctrl2, uint64_t target_addr,
+				    uint64_t base_addr, uint64_t limit_addr)
+{
+	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+	sys_write32((uint32_t)base_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_BASE(window));
+	sys_write32((uint32_t)(base_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_BASE(window));
+	sys_write32((uint32_t)target_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_TARGET(window));
+	sys_write32((uint32_t)(target_addr >> 32),
+		    cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_TARGET(window));
+	sys_write32((uint32_t)(limit_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_LIMIT(window));
+	sys_write32((uint32_t)limit_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LIMIT(window));
+	sys_write32(ctrl1, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL1(window));
+	sys_write32(ctrl2 | DWC_PCIE_EP_IATU_REGION_EN,
+		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+}
+
 static void dwc_dbi_ro_wr_enable(const struct dwc_pcie_ep_config *cfg)
 {
 	uint32_t misc = sys_read32(cfg->dbi + DWC_PCIE_EP_MISC_CONTROL_1_OFF);
@@ -239,7 +256,12 @@ static void dwc_program_outbound_atu(const struct dwc_pcie_ep_config *cfg,
 				     uint64_t local_addr, uint64_t pcie_addr, uint64_t size)
 {
 	uint64_t limit = local_addr + size - 1U;
+	uint32_t ctrl1 = (uint32_t)type | ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT);
 	uint32_t ctrl2 = DWC_PCIE_EP_IATU_REGION_EN;
+
+	if ((limit >> 32) > (local_addr >> 32)) {
+		ctrl1 |= DWC_PCIE_EP_IATU_INCREASE_REGION_SIZE;
+	}
 
 	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL2(region));
 	sys_write32((uint32_t)local_addr, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_BASE(region));
@@ -248,8 +270,7 @@ static void dwc_program_outbound_atu(const struct dwc_pcie_ep_config *cfg,
 	sys_write32((uint32_t)pcie_addr, cfg->dbi + DWC_PCIE_EP_IATU_OUT_LWR_TARGET(region));
 	sys_write32((uint32_t)(pcie_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_TARGET(region));
 	sys_write32((uint32_t)(limit >> 32), cfg->dbi + DWC_PCIE_EP_IATU_OUT_UP_LIMIT(region));
-	sys_write32((uint32_t)type | ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT),
-		    cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL1(region));
+	sys_write32(ctrl1, cfg->dbi + DWC_PCIE_EP_IATU_OUT_CTRL1(region));
 
 	if (type == PCIE_EP_DWC_ATU_TYPE_MSG) {
 		ctrl2 |= DWC_PCIE_EP_IATU_HEADER_SUBSTITUTE_EN | code;
@@ -556,18 +577,13 @@ static int dwc_set_bar(const struct device *dev, uint8_t function, uint8_t bar, 
 		bar_state->flags = flags;
 	}
 
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
-	sys_write32((uint32_t)phys_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_TARGET(window));
-	sys_write32((uint32_t)(phys_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_TARGET(window));
-
 	type = ((flags & PCIE_EP_FUNC_BAR_IO) != 0U) ? DWC_PCIE_EP_IATU_TYPE_IO
 						     : DWC_PCIE_EP_IATU_TYPE_MEM;
-	sys_write32(type | ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT),
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL1(window));
-	sys_write32(DWC_PCIE_EP_IATU_REGION_EN | DWC_PCIE_EP_IATU_FUNC_NUM_MATCH_EN |
-			    DWC_PCIE_EP_IATU_BAR_MODE_EN |
-			    ((uint32_t)bar << DWC_PCIE_EP_IATU_BAR_NUM_SHIFT),
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+	dwc_program_inbound_atu(cfg, window,
+				type | ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT),
+				DWC_PCIE_EP_IATU_FUNC_NUM_MATCH_EN | DWC_PCIE_EP_IATU_BAR_MODE_EN |
+					((uint32_t)bar << DWC_PCIE_EP_IATU_BAR_NUM_SHIFT),
+				phys_addr, 0U, 0U);
 
 	bar_state->atu = window + 1U;
 
@@ -675,16 +691,12 @@ static int dwc_set_rom_bar(const struct device *dev, uint8_t function, uint64_t 
 		rom_state->size = size;
 	}
 
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
-	sys_write32((uint32_t)phys_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_TARGET(window));
-	sys_write32((uint32_t)(phys_addr >> 32), cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_TARGET(window));
-	sys_write32(DWC_PCIE_EP_IATU_TYPE_MEM |
-			    ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT),
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL1(window));
-	sys_write32(DWC_PCIE_EP_IATU_REGION_EN | DWC_PCIE_EP_IATU_FUNC_NUM_MATCH_EN |
-			    DWC_PCIE_EP_IATU_BAR_MODE_EN |
-			    (DWC_PCIE_EP_IATU_ROM_BAR_NUM << DWC_PCIE_EP_IATU_BAR_NUM_SHIFT),
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+	dwc_program_inbound_atu(
+		cfg, window,
+		DWC_PCIE_EP_IATU_TYPE_MEM | ((uint32_t)function << DWC_PCIE_EP_IATU_FUNC_NUM_SHIFT),
+		DWC_PCIE_EP_IATU_FUNC_NUM_MATCH_EN | DWC_PCIE_EP_IATU_BAR_MODE_EN |
+			(DWC_PCIE_EP_IATU_ROM_BAR_NUM << DWC_PCIE_EP_IATU_BAR_NUM_SHIFT),
+		phys_addr, 0U, 0U);
 
 	rom_state->atu = window + 1U;
 
@@ -834,8 +846,13 @@ static int dwc_set_msgd_inbound_atu_locked(const struct dwc_pcie_ep_config *cfg,
 					   uint32_t cbuf_size, uint8_t cbuf_incr)
 {
 	uint64_t limit = target_addr + cbuf_size - 1U;
+	uint32_t ctrl1 = PCIE_EP_DWC_ATU_TYPE_MSG;
 	uint32_t window;
 	int ret;
+
+	if ((limit >> 32) > (target_addr >> 32)) {
+		ctrl1 |= DWC_PCIE_EP_IATU_INCREASE_REGION_SIZE;
+	}
 
 	if (ctx->msgd_atu == 0U) {
 		ret = dwc_alloc_inbound_window(ctx);
@@ -849,20 +866,12 @@ static int dwc_set_msgd_inbound_atu_locked(const struct dwc_pcie_ep_config *cfg,
 		window = ctx->msgd_atu - 1U;
 	}
 
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_BASE(window));
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_BASE(window));
-	sys_write32((uint32_t)target_addr, cfg->dbi + DWC_PCIE_EP_IATU_IN_LWR_TARGET(window));
-	sys_write32((uint32_t)(target_addr >> 32),
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_TARGET(window));
-	sys_write32((uint32_t)(limit >> 32), cfg->dbi + DWC_PCIE_EP_IATU_IN_UP_LIMIT(window));
-	sys_write32(((uint32_t)limit & ~DWC_PCIE_EP_IATU_CBUF_INCR_MASK) | cbuf_incr,
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_LIMIT(window));
-	sys_write32(PCIE_EP_DWC_ATU_TYPE_MSG, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL1(window));
-	sys_write32(DWC_PCIE_EP_IATU_REGION_EN | DWC_PCIE_EP_IATU_IN_FUZZY_TYPE_MATCH_EN |
-			    DWC_PCIE_EP_IATU_IN_SINGLE_ADDR_LOC_TRANS_EN |
-			    DWC_PCIE_EP_IATU_IN_MSG_TYPE_MATCH_EN,
-		    cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+	dwc_program_inbound_atu(cfg, window, ctrl1,
+				DWC_PCIE_EP_IATU_IN_FUZZY_TYPE_MATCH_EN |
+					DWC_PCIE_EP_IATU_IN_SINGLE_ADDR_LOC_TRANS_EN |
+					DWC_PCIE_EP_IATU_IN_MSG_TYPE_MATCH_EN,
+				target_addr, 0U,
+				(limit & ~DWC_PCIE_EP_IATU_CBUF_INCR_MASK) | cbuf_incr);
 
 	return 0;
 }
