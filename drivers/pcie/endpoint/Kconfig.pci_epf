@@ -1,0 +1,13 @@
+# PCI endpoint function configuration options
+
+# Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+config PCI_EPF
+	bool "PCI endpoint function driver"
+	default y
+	depends on DT_HAS_ZEPHYR_PCI_EPF_ENABLED
+	help
+	  Configure PCIe endpoint functions from devicetree.  Each function
+	  node describes the type 0 configuration header and the BAR mappings,
+	  and references the endpoint controller function device to program.

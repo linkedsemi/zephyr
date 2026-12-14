@@ -1,0 +1,103 @@
+# Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  PCIe endpoint function.
+
+  The node describes the type 0 configuration header and the BAR mappings of
+  one physical function of a PCIe endpoint controller.  The configuration is
+  applied at driver initialization through the pcie_ep_func device referenced
+  by the epc property.
+
+compatible: "zephyr,pci-epf"
+
+include: [base.yaml]
+
+properties:
+  epc:
+    type: phandle
+    required: true
+    description: |
+      Endpoint controller function device implementing the pcie_ep_func API,
+      for example a linkedsemi,dwc-pcie-ep node.
+
+  function:
+    type: int
+    required: true
+    description: Physical function number.
+
+  vendor-id:
+    type: int
+    required: true
+    description: PCI vendor ID.
+
+  device-id:
+    type: int
+    required: true
+    description: PCI device ID.
+
+  revision:
+    type: int
+    default: 0
+    description: Revision ID.
+
+  prog-if:
+    type: int
+    default: 0
+    description: Programming interface.
+
+  subclass:
+    type: int
+    default: 0
+    description: Subclass code.
+
+  base-class:
+    type: int
+    default: 0xff
+    description: Base class code.
+
+  cache-line-size:
+    type: int
+    default: 0
+    description: Cache line size in 32-bit words.
+
+  subsystem-vendor-id:
+    type: int
+    default: 0
+    description: Subsystem vendor ID.
+
+  subsystem-id:
+    type: int
+    default: 0
+    description: Subsystem ID.
+
+  interrupt-pin:
+    type: int
+    default: 1
+    description: Interrupt pin, 0 for none, 1 to 4 for INTA to INTD.
+
+child-binding:
+  description: BAR mapping of the endpoint function.
+  properties:
+    bar:
+      type: int
+      required: true
+      description: |
+        BAR number, 0 to 5, or 6 for the Expansion ROM BAR.
+    size:
+      type: int
+      required: true
+      description: BAR or ROM BAR size in bytes.
+    flags:
+      type: int
+      default: 0
+      description: |
+        BAR flags. 0 selects a 32-bit non-prefetchable memory BAR.  See the
+        PCIE_EP_FUNC_BAR_* flags in pcie_ep_func.h.  Ignored for the
+        Expansion ROM BAR.
+    phys-addr:
+      type: int
+      required: true
+      description: |
+        Local address that accesses received on the BAR or ROM BAR are
+        translated to.  The address must fit in 32 bits.

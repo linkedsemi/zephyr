@@ -1,0 +1,12 @@
+/*
+ * Copyright The Zephyr Project Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&pcie0_ep {
+	status = "okay";
+};
+
+&pcie1_ep {
+	status = "okay";
+};

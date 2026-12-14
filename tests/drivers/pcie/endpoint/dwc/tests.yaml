@@ -1,0 +1,10 @@
+# Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  drivers.pcie.endpoint.dwc:
+    platform_allow:
+      - lsraptor_evb
+    tags:
+      - pcie
+    build_only: true
