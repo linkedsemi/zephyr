@@ -12,7 +12,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/irq.h>
 #include <zephyr/cache.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/bitarray.h>
+#include <errno.h>
 #if defined(CONFIG_PINCTRL)
     #include <zephyr/drivers/pinctrl.h>
 #endif
@@ -30,9 +32,20 @@
 #include "reg_sysc_app_cpu.h"
 #include <zephyr/shell/shell.h>
 
+/* HAL eMMC function declarations for coredump backend - avoid include due to enum conflicts */
+#if defined(CONFIG_DEBUG_COREDUMP_BACKEND_EMMC)
+extern void emmc_protection_init(void);
+#endif
+
 LOG_MODULE_REGISTER(linkedsemi_sdhci, CONFIG_SDHC_LOG_LEVEL);
 
 #define LINKEDSEMI_SDHCI_TUNING_DELAY_MAX (SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP_MASK >> SYSC_APP_CPU_EMMC1_RX_CLK_DLY_CTL_DLY_STP_POS)
+
+#if defined(CONFIG_DEBUG_COREDUMP_BACKEND_EMMC)
+/* Flag to indicate if SDHCI is currently busy with a transfer */
+/* Initialized to 1 to ensure linkedsemi_sdhci_request completes at least once before card is considered ready */
+static atomic_t g_sdhci_busy = 1;
+#endif
 
 struct linkedsemi_sdhci_config {
     uint32_t response_timeout;
@@ -330,6 +343,7 @@ static int32_t linkedsemi_sdhci_transfer_blocking(struct sdhci_host *host)
     struct sdhci_data *sdhci_data = host->sdhci_data;
     host->use_dma = IS_ENABLED(CONFIG_SDHCI_SDMA_ENABLE);
     int ret = 0;
+
 #if defined(CONFIG_SOC_LSQSH)
     host->use_dma &= lsqsh_workaround_psram_use_dma(host);
 #endif
@@ -434,6 +448,11 @@ static int linkedsemi_sdhci_request(const struct device *dev, struct sdhc_comman
         return -EBUSY;
     }
 
+    /* Mark SDHCI as busy */
+#if defined(CONFIG_DEBUG_COREDUMP_BACKEND_EMMC)
+    atomic_set(&g_sdhci_busy, 1);
+#endif
+
     host->irq_status = 0;
     sdhci_command.index = cmd->opcode;
     sdhci_command.argument = cmd->arg;
@@ -501,10 +520,55 @@ static int linkedsemi_sdhci_request(const struct device *dev, struct sdhc_comman
     } while (ret != 0 && (retries-- > 0));
 
 out:
+    /* Mark SDHCI as not busy */
+#if defined(CONFIG_DEBUG_COREDUMP_BACKEND_EMMC)
+    atomic_set(&g_sdhci_busy, 0);
+#endif
+
     k_mutex_unlock(&dev_data->access_mutex);
 
     return ret;
 }
+
+#if defined(CONFIG_DEBUG_COREDUMP_BACKEND_EMMC)
+extern int emmc_get_coredump_info(uint32_t *start_sector, uint32_t *sector_count);
+
+/**
+ * @brief Get eMMC coredump region information
+ *
+ * This function provides access to the coredump region configuration
+ * from device tree via emmc_get_coredump_info().
+ *
+ * @param dev SDHC device (unused, kept for API compatibility)
+ * @param start_block Output: pointer to store coredump start block
+ * @param block_count Output: pointer to store reserved block count
+ * @return 0 if successful, -ENODEV if coredump region not configured
+ */
+int linkedsemi_sdhci_get_coredump_info(const struct device *dev, uint32_t *start_block, uint32_t *block_count)
+{
+    ARG_UNUSED(dev);
+
+    return emmc_get_coredump_info(start_block, block_count);
+}
+
+/**
+ * @brief Check if eMMC card is ready for bare-metal operations
+ *
+ * @param dev SDHC device
+ * @return true if card is ready, false otherwise
+ */
+bool linkedsemi_sdhci_card_ready(const struct device *dev)
+{
+    ARG_UNUSED(dev);
+
+    /* Check if SDHCI is currently busy with a transfer */
+    if (atomic_get(&g_sdhci_busy)) {
+        return false;
+    }
+
+    return true;
+}
+#endif
 
 static const uint8_t tuning_blk_pattern_4bit[] = {
     0xff, 0x0f, 0xff, 0x00, 0xff, 0xcc, 0xc3, 0xcc,
@@ -921,6 +985,9 @@ static int linkedsemi_sdhci_init(const struct device *dev)
     k_sem_init(&host->data_sem, 0, 1);
 
     dev_config->irq_config_func(dev);
+
+    /* Initialize eMMC protection if configured */
+    IF_ENABLED(CONFIG_DEBUG_COREDUMP_BACKEND_EMMC, (emmc_protection_init();));
 
     return 0;
 }

@@ -1614,6 +1614,16 @@
         };
     };
 
+    /* Optional extra memory regions for the coredump pseudo-device.
+     * Disabled by default; boards that need PSRAM in their dump enable it.
+     */
+    coredump_psram: coredump-psram {
+        compatible = "zephyr,coredump";
+        coredump-type = "COREDUMP_TYPE_MEMCPY";
+        memory-regions = <0x18000000 DT_SIZE_M(8)>;
+        status = "disabled";
+    };
+
     chosen: chosen {};
 
     aliases: aliases {};

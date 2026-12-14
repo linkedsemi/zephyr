@@ -101,15 +101,15 @@
  * Configuration Constants
  * ============================================================================
  */
-#define CONFIG_SDHC_BUFFER_ALIGNMENT  32
-#define CONFIG_SD_DATA_RETRIES        3
-#define CONFIG_SD_CMD_TIMEOUT         200
-#define CONFIG_SD_DATA_TIMEOUT        10000
-#define CONFIG_SD_CMD_RETRIES         0
-#define CONFIG_SD_RETRY_COUNT         10
-#define CONFIG_MMC_RCA                0x2
-#define MMC_RCA_ARG                   (CONFIG_MMC_RCA << 16U)
-#define MMC_REL_ADR_ARG              (CONFIG_MMC_RCA << 16U)
+#define EMMC_CFG_SDHC_BUFFER_ALIGNMENT  32
+#define EMMC_CFG_SD_DATA_RETRIES        3
+#define EMMC_CFG_SD_CMD_TIMEOUT         200
+#define EMMC_CFG_SD_DATA_TIMEOUT        10000
+#define EMMC_CFG_SD_CMD_RETRIES         0
+#define EMMC_CFG_SD_RETRY_COUNT         10
+#define EMMC_CFG_MMC_RCA                0x2
+#define MMC_RCA_ARG                     (EMMC_CFG_MMC_RCA << 16U)
+#define MMC_REL_ADR_ARG                 (EMMC_CFG_MMC_RCA << 16U)
 #define SDMMC_R1_TRANSFER            4
 #define LINKEDSEMI_SDHCI_DEFAULT_TIMEOUT 5000U
 #define SDHCI_DEFAULT_BOUNDARY_ARG    7
@@ -281,6 +281,8 @@ int emmc_reinitialize(void);
  * @param len Number of bytes to write
  * @return 0 on success, negative errno on failure
  */
+int emmc_check_ready_baremetal(void);
+
 int emmc_write_baremetal(size_t offset, const uint8_t *buf, size_t len);
 
 /**

@@ -27,6 +27,16 @@
 #include <stdio.h>
 #include "coredump_internal.h"
 
+/* Weak fallback for builds without CONFIG_FS_FATFS_MULTI_PARTITION; the
+ * strong definition lives in emmc_partition.c when that option is enabled.
+ */
+__weak int emmc_get_coredump_info(uint32_t *start_sector, uint32_t *sector_count)
+{
+    ARG_UNUSED(start_sector);
+    ARG_UNUSED(sector_count);
+    return -ENOTSUP;
+}
+
 /* HW_STACK_PROTECTION must be disabled for eMMC coredump backend */
 #if defined(CONFIG_TEST_HW_STACK_PROTECTION) && CONFIG_TEST_HW_STACK_PROTECTION
 #error "TEST_HW_STACK_PROTECTION must be disabled (CONFIG_TEST_HW_STACK_PROTECTION=n) for eMMC coredump backend"
@@ -88,6 +98,10 @@ static struct {
 
     /* Number of bytes written (excluding header) */
     size_t bytes_written;
+
+    /* Checksum/bytes that were actually stored in eMMC (successful writes) */
+    CHECKSUM_TYPE stored_checksum;
+    size_t stored_bytes;
 
     /* Flag if backend is initialized */
     bool initialized;
@@ -305,6 +319,14 @@ static int write_header_baremetal(const struct emmc_hdr_t *hdr)
  * @return 1 if successful; 0 if stored coredump is not found
  *         or is not valid; error otherwise
  */
+/* Maximum number of dump data bytes that fit after the header block. */
+static size_t coredump_data_capacity(void)
+{
+    size_t total = (size_t)backend_ctx.reserved_blocks * EMMC_BLOCK_SIZE;
+
+    return (total > EMMC_BLOCK_SIZE) ? (total - EMMC_BLOCK_SIZE) : 0;
+}
+
 static int process_stored_dump(data_read_cb_t cb, void *cb_arg)
 {
     int ret;
@@ -325,9 +347,12 @@ static int process_stored_dump(data_read_cb_t cb, void *cb_arg)
         goto out;
     }
 
-    /* Error encountered while dumping, return the stored error */
-    if (hdr.error != 0) {
-        ret = hdr.error;
+    /* A dump that ended in error (e.g. -ENOSPC) is still readable up to the
+     * captured size; the stored error itself is reported via GET_ERROR.
+     * Reject a size that cannot fit in the region (e.g. a torn header write).
+     */
+    if (hdr.size > coredump_data_capacity()) {
+        ret = 0;
         goto out;
     }
 
@@ -351,8 +376,6 @@ static int process_stored_dump(data_read_cb_t cb, void *cb_arg)
 
         /* Update checksum */
         backend_ctx.checksum += block_checksum;
-
-    // printk("[SYNC] process_stored_dump: checksum so far=%u\n", (unsigned int)backend_ctx.checksum);
 
         data_offset += EMMC_BLOCK_SIZE;  /* Advance by block size */
 
@@ -426,11 +449,11 @@ static ssize_t get_stored_dump_size(void)
         return 0;
     }
 
-    /* Error encountered while dumping */
-    if (hdr.error != 0) {
+    if (hdr.size > coredump_data_capacity()) {
         return 0;
     }
 
+    /* Expose the captured size even for an errored/truncated dump. */
     return (ssize_t)hdr.size;
 }
 
@@ -459,9 +482,11 @@ static ssize_t get_stored_dump(off_t off, uint8_t *dst, size_t len)
         goto out;
     }
 
-    /* Error encountered while dumping, return the stored error */
-    if (hdr.error != 0) {
-        ret = (ssize_t)hdr.error;
+    /* Read the captured prefix even for an errored/truncated dump; the error
+     * is reported separately via COREDUMP_QUERY_GET_ERROR.
+     */
+    if (hdr.size > coredump_data_capacity()) {
+        ret = 0;
         goto out;
     }
 
@@ -471,10 +496,20 @@ static ssize_t get_stored_dump(off_t off, uint8_t *dst, size_t len)
         goto out;
     }
 
+    if (off < 0) {
+        ret = -EINVAL;
+        goto out;
+    }
+
     /* Offset larger than dump size */
-    if (off >= (off_t)hdr.size) {
+    if ((size_t)off >= hdr.size) {
         ret = 0;
         goto out;
+    }
+
+    /* Never read past the stored dump. */
+    if (len > hdr.size - (size_t)off) {
+        len = hdr.size - (size_t)off;
     }
 
     /* Read data - data starts at EMMC_BLOCK_SIZE, not sizeof(hdr) */
@@ -538,8 +573,21 @@ static void coredump_emmc_backend_start(void)
     backend_ctx.reserved_blocks = block_count;
     backend_ctx.start_block = start_block;
 
+    /* Only write a dump when the eMMC still answers and the card is in
+     * transfer state; this keeps the normal SDHCI driver usable after the
+     * fatal handler returns.
+     */
+    ret = emmc_check_ready_baremetal();
+    if (ret != 0) {
+        printf("eMMC not ready for coredump: %d \n", ret);
+        backend_ctx.error = ret;
+        return;
+    }
+
     /* Clear backend context */
     backend_ctx.checksum = CHECKSUM_INITIAL;
+    backend_ctx.stored_checksum = CHECKSUM_INITIAL;
+    backend_ctx.stored_bytes = 0;
     backend_ctx.error = 0;
     backend_ctx.bytes_written = 0;
     backend_ctx.dump_in_progress = true;
@@ -550,7 +598,6 @@ static void coredump_emmc_backend_start(void)
      */
 
     /* Write placeholder header - overwrites any existing data */
-    // LOG_DBG("coredump_emmc_backend_start: writing initial header\n");
     struct emmc_hdr_t hdr = {
         .id = {'C', 'D'},
         .hdr_version = HDR_VER,
@@ -598,8 +645,11 @@ static void coredump_emmc_backend_end(void)
     hdr.id[0] = 'C';
     hdr.id[1] = 'D';
     hdr.hdr_version = HDR_VER;
-    hdr.size = backend_ctx.bytes_written;
-    hdr.checksum = backend_ctx.checksum;
+    /* Report only what was actually stored; on -ENOSPC this is the truncated
+     * prefix, so readers do not walk past the written region.
+     */
+    hdr.size = backend_ctx.stored_bytes;
+    hdr.checksum = backend_ctx.stored_checksum;
     hdr.error = backend_ctx.error;
     hdr.flags = 0;
 
@@ -622,6 +672,7 @@ static void flush_block_buf_if_needed(void)
 {
     int ret;
     size_t reserved_size;
+    size_t logical_len;
 
     if (block_buf_used == 0) {
         return;
@@ -630,22 +681,28 @@ static void flush_block_buf_if_needed(void)
     /* Check if we have space to write this block */
     reserved_size = (size_t)backend_ctx.reserved_blocks * EMMC_BLOCK_SIZE;
     if (backend_ctx.current_offset + EMMC_BLOCK_SIZE > reserved_size) {
-        printf("\n !!!!! eMMC coredump space exhausted! offset=%zu, reserved=%zu !!!!!\n",
-                backend_ctx.current_offset, reserved_size);
+        /* Report exhaustion once; every later block would repeat this and
+         * flood the console while the rest of the dump is discarded.
+         */
+        if (backend_ctx.error != -ENOSPC) {
+            printf("\n !!!!! eMMC coredump space exhausted! offset=%zu, reserved=%zu !!!!!\n",
+                    backend_ctx.current_offset, reserved_size);
+        }
         backend_ctx.error = -ENOSPC;
         block_buf_used = 0;
         return;
     }
 
-    // LOG_DBG("flush: block_buf_used=%zu, current_offset=%zu", block_buf_used, backend_ctx.current_offset);
+
+    /* Only the logical bytes are part of the dump; the padding is not. */
+    logical_len = block_buf_used;
 
     /* Pad remaining bytes with zeros */
     if (block_buf_used < EMMC_BLOCK_SIZE) {
         memset(block_buf + block_buf_used, 0, EMMC_BLOCK_SIZE - block_buf_used);
     }
 
-    /* Calculate checksum for this block before writing */
-    // CHECKSUM_TYPE block_checksum = compute_checksum(block_buf, EMMC_BLOCK_SIZE);
+    CHECKSUM_TYPE block_checksum = compute_checksum(block_buf, logical_len);
 
     ret = emmc_write_baremetal(backend_ctx.start_block * EMMC_BLOCK_SIZE + backend_ctx.current_offset, block_buf, EMMC_BLOCK_SIZE);
     if (ret != 0) {
@@ -654,6 +711,11 @@ static void flush_block_buf_if_needed(void)
         return;
     }
 
+    /* Track what was actually persisted, so the header reflects a truncated
+     * dump accurately when a later flush fails (e.g. -ENOSPC).
+     */
+    backend_ctx.stored_checksum += block_checksum;
+    backend_ctx.stored_bytes += logical_len;
     backend_ctx.current_offset += EMMC_BLOCK_SIZE;
     block_buf_used = 0;
 }
@@ -696,6 +758,10 @@ static void coredump_emmc_backend_buffer_output(uint8_t *buf, size_t buflen)
         /* If block is full, flush it */
         if (block_buf_used == EMMC_BLOCK_SIZE) {
             flush_block_buf_if_needed();
+            if (backend_ctx.error != 0) {
+                /* Do not keep consuming/counting data that cannot be stored. */
+                break;
+            }
             continue;  /* Don't process remaining data in same iteration */
         }
     }
