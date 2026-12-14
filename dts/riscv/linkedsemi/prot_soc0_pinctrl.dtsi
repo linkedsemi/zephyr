@@ -16,6 +16,14 @@
         input-enable;
     };
 
+    /omit-if-no-ref/uart2_tx_pb06: uart2_tx_pb06 {
+        pinmux = <UART2_TXD_FUNC4_PB06_PINMUX>;
+    };
+    /omit-if-no-ref/uart2_rx_pb10: uart2_rx_pb10 {
+        pinmux = <UART2_RXD_FUNC4_PB10_PINMUX>;
+        input-enable;
+    };
+
     /omit-if-no-ref/uart3_tx_pn04: uart3_tx_pn04 {
         pinmux = <UART3_TXD_FUNC1_IDX20_PINMUX_PN(04)>;
     };
@@ -148,6 +156,11 @@
 
 &uart1 {
     pinctrl-0 = <&uart1_tx_pn04 &uart1_rx_pn03>;
+    pinctrl-names = "default";
+};
+
+&uart2 {
+    pinctrl-0 = <&uart2_tx_pb06 &uart2_rx_pb10>;
     pinctrl-names = "default";
 };
 
