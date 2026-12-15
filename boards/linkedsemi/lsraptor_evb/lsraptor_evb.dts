@@ -18,7 +18,11 @@
 		reg = <0x00602000 0x1000>;
 		zephyr,memory-region = "MBOX";
 	};
-
+	share_memory: memory@603000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x00603000 0x5000>;
+		zephyr,memory-region = "SHMEM";
+	};
 	mbox: mbox {
 		compatible = "linkedsemi,mbox";
 		interrupt-parent = <&intc>;
@@ -29,6 +33,268 @@
 		 * 对端 C908 是 follower，其镜像取 <0>。 */
 		initiator = <1>;
 		#mbox-cells = <5>;
+	};
+
+	pcie0_epf0: pcie0-epf0 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <0>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+
+	pcie0_epf1: pcie0-epf1 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <1>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+
+	pcie0_epf2: pcie0-epf2 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <2>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+
+	pcie0_epf3: pcie0-epf3 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <3>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+    	};
+
+	pcie0_epf4: pcie0-epf4 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <4>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie0_epf5: pcie0-epf5 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <5>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+    	};
+	pcie0_epf6: pcie0-epf6 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <6>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+    	};
+	pcie0_epf7: pcie0-epf7 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie0_ep>;
+		function = <7>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+    	};
+
+	pcie1_epf0: pcie1-epf0 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <0>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf1: pcie1-epf1 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <1>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf2: pcie1-epf2 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <2>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf3: pcie1-epf3 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <3>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf4: pcie1-epf4 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <4>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf5: pcie1-epf5 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <5>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf6: pcie1-epf6 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <6>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
+	};
+	pcie1_epf7: pcie1-epf7 {
+		compatible = "zephyr,pci-epf";
+		epc = <&pcie1_ep>;
+		function = <7>;
+		vendor-id = <0xffff>;
+		device-id = <0xffff>;
+		revision = <0x00>;
+		prog-if = <0x00>;
+		subclass = <0x00>;
+		base-class = <0x00>;
+		cache-line-size = <0x00>;
+		subsystem-vendor-id = <0x0000>;
+		subsystem-id = <0x0000>;
+		interrupt-pin = <0>;
+
 	};
 
 };
