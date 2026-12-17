@@ -24,11 +24,11 @@ void soc_prep_hook(void)
 	(void)arch_irq_lock();
 	csi_sysmap_config_region(0,0x00400000,SYSMAP_SYSMAPCFG_SO_Msk);
 	csi_sysmap_config_region(1,0x00600000,SYSMAP_SYSMAPCFG_B_Msk|SYSMAP_SYSMAPCFG_C_Msk);
-	csi_sysmap_config_region(2,0x00700000,0);
-	csi_sysmap_config_region(3,0xb0000000,SYSMAP_SYSMAPCFG_SO_Msk);
-	csi_sysmap_config_region(4,0xe0000000,0);
-	csi_sysmap_config_region(5,0xf0000000,SYSMAP_SYSMAPCFG_SO_Msk);
-	csi_sysmap_config_region(6,0xff000000,0);
+	csi_sysmap_config_region(2,0x00608000,0);
+	csi_sysmap_config_region(3,0x00700000,SYSMAP_SYSMAPCFG_B_Msk|SYSMAP_SYSMAPCFG_C_Msk);
+	csi_sysmap_config_region(4,0xb0000000,SYSMAP_SYSMAPCFG_SO_Msk);
+	csi_sysmap_config_region(5,0xe0000000,0);
+	csi_sysmap_config_region(6,0xf0000000,SYSMAP_SYSMAPCFG_SO_Msk);
 	csi_sysmap_config_region(7,0xfffff000,0);
 
 	for (int irq = 0; irq < CONFIG_NUM_IRQS; irq++) {
