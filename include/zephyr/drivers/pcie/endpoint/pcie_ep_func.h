@@ -364,7 +364,8 @@ static inline int pcie_ep_func_set_bar(const struct device *dev, uint8_t functio
 /**
  * @brief Disable a BAR of one PCIe function and release its inbound mapping.
  *
- * Clearing a BAR that is not configured has no effect.
+ * The BAR mask and configuration registers are cleared and any inbound
+ * mapping of the BAR is disabled.
  *
  * @param dev      Pointer to the device structure for the driver instance
  * @param function PCIe function number

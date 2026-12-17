@@ -611,14 +611,11 @@ static int dwc_clear_bar(const struct device *dev, uint8_t function, uint8_t bar
 
 	k_mutex_lock(&ctx->lock, K_FOREVER);
 
-	if (bar_state->atu == 0U) {
-		k_mutex_unlock(&ctx->lock);
-		return 0;
+	if (bar_state->atu != 0U) {
+		window = bar_state->atu - 1U;
+		sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
+		dwc_free_inbound_window(ctx, window);
 	}
-
-	window = bar_state->atu - 1U;
-	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_IATU_IN_CTRL2(window));
-	dwc_free_inbound_window(ctx, window);
 
 	dwc_dbi_ro_wr_enable(cfg);
 	sys_write32(0U, cfg->dbi + DWC_PCIE_EP_DBI2_OFFSET + func_offset + conf_bar);

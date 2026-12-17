@@ -52,6 +52,14 @@ static int pci_epf_init_common(const struct device *dev, const struct pci_epf_ba
 		return -ENOTSUP;
 	}
 
+	for (uint8_t bar = 0U; bar < PCIE_EP_FUNC_NUM_BARS; bar++) {
+		ret = pcie_ep_func_clear_bar(cfg->epc, cfg->function, bar);
+		if (ret != 0) {
+			LOG_ERR("failed to clear BAR %u: %d", (unsigned int)bar, ret);
+			return ret;
+		}
+	}
+
 	ret = pci_epf_write_header(cfg->epc, cfg->function, &cfg->header);
 	if (ret != 0) {
 		LOG_ERR("failed to write configuration header: %d", ret);
