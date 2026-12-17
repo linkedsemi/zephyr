@@ -31,10 +31,9 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(mbedtls_otbn_mbox, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
 
-/* One knob for every OTBN request that crosses a core/driver boundary; this
- * bound is a safety net against a dead or wedged peer, not an expected
- * duration. */
-#define OTBN_DELEG_TIMEOUT_RSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
+/* Client-side outer bound for every delegated OTBN request; this bound is a
+ * safety net against a dead or wedged peer, not an expected duration. */
+#define OTBN_DELEG_TIMEOUT_RSA_MS LS_OTBN_DELEG_REPLY_TIMEOUT_MS
 
 /* The OTBN RSA firmware implements these only; rsa_otbn_select_mode() returns 0
  * for anything else. */
