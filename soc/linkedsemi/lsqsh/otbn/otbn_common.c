@@ -336,7 +336,7 @@ int ls_otbn_module_deinit(void)
     return 0;
 }
 
-int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
+int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_ms timeout_ms)
 {
 #if defined(CONFIG_LS_OTBN_DELEGATION_CLIENT)
     /* This image is a delegation client: it does not own the OTBN, it forwards
@@ -349,7 +349,7 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
             __func__);
     return -EPERM;
 #endif
-    LOG_DBG("%s, firmware_id=%u, timeout=%u", __func__, firmware_id, timeout);
+    LOG_DBG("%s, firmware_id=%u, timeout_ms=%u", __func__, firmware_id, timeout_ms);
 
     struct k_thread *current_thread = k_current_get();
 
@@ -371,13 +371,13 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
      * budget is not aborted at its next acquire); a held lock fails and the
      * existing path below marks the request expired. */
     ret = k_mutex_lock(&otbn_lock,
-                       in_budget ? K_MSEC(budget_ms) : K_SECONDS(timeout));
+                       in_budget ? K_MSEC(budget_ms) : K_MSEC(timeout_ms));
 #else
-    ret = k_mutex_lock(&otbn_lock, K_SECONDS(timeout));
+    ret = k_mutex_lock(&otbn_lock, K_MSEC(timeout_ms));
 #endif
     if (ret != 0) {
-        LOG_ERR("%s: mutex lock timeout (firmware=%u, timeout=%u)",
-                __func__, firmware_id, timeout);
+        LOG_ERR("%s: mutex lock timeout (firmware=%u, timeout_ms=%u)",
+                __func__, firmware_id, timeout_ms);
 #if defined(CONFIG_LS_OTBN_DELEGATION_SERVER)
         if (in_budget) {
             ls_otbn_deleg_budget.expired = true;
@@ -417,11 +417,12 @@ int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout)
     return 0;
 }
 
-/* Single entry point for library/SoC callers: uses the one request-timeout
- * knob so the proxy call and the local session wait cannot drift apart. */
+/* Single entry point for library/SoC callers: uses the default
+ * session-acquire timeout knob (milliseconds). 0 means no wait
+ * (non-blocking acquire). */
 int ls_otbn_session_acquire_default(otbn_firmware_t firmware_id)
 {
-    return ls_otbn_session_acquire(firmware_id, LS_OTBN_SESSION_TIMEOUT_S);
+    return ls_otbn_session_acquire(firmware_id, LS_OTBN_SESSION_REQUEST_TIMEOUT_MS);
 }
 
 int ls_otbn_session_release(void)
