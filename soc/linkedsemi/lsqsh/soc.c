@@ -646,7 +646,6 @@ __weak void soc_early_init_hook(void)
 }
 
 #if !defined(CONFIG_SMP)
-#if defined(CONFIG_BOOT_CPU2)
 #if (DT_NODE_HAS_STATUS(DT_NODELABEL(cpu1), okay))
 extern uint8_t flash_ls_read_ear(const struct device *dev);
 extern uint8_t flash_ls_write_ear(const struct device *dev, uint8_t ear);
@@ -706,6 +705,10 @@ __maybe_unused static int flash_read_cpu2_image(const struct device *flash_dev, 
     }
 }
 
+#define LS_FLASH_CONTROLLER_CHILD(node_id) IF_ENABLED(DT_NODE_HAS_COMPAT(node_id, soc_nv_flash), (DT_REG_SIZE(node_id)))
+#define ZEPHYR_INTERNAL_FLASH_SIZE         DT_FOREACH_CHILD_STATUS_OKAY(DT_CHOSEN(zephyr_flash_controller), LS_FLASH_CONTROLLER_CHILD)
+
+#if (ZEPHYR_INTERNAL_FLASH_SIZE > (16 << 20))
 __maybe_unused static int flash_ear_offset_set(const struct device *flash_dev, uint32_t addr)
 {
     struct hal_flash_env *env = flash_ls_env(flash_dev);
@@ -742,9 +745,7 @@ __maybe_unused static int flash_ear_offset_set(const struct device *flash_dev, u
 
     return 0;
 }
-
-#define LS_FLASH_CONTROLLER_CHILD(node_id) IF_ENABLED(DT_NODE_HAS_COMPAT(node_id, soc_nv_flash), (DT_REG_SIZE(node_id)))
-#define ZEPHYR_INTERNAL_FLASH_SIZE         DT_FOREACH_CHILD_STATUS_OKAY(DT_CHOSEN(zephyr_flash_controller), LS_FLASH_CONTROLLER_CHILD)
+#endif /* ZEPHYR_INTERNAL_FLASH_SIZE > 16 MiB */
 
 __maybe_unused int boot_cpu2(const struct device *flash_dev, uint32_t cpu2_boot_addr)
 {
@@ -778,7 +779,6 @@ __maybe_unused int boot_cpu2(const struct device *flash_dev, uint32_t cpu2_boot_
 
     return 0;
 }
-#endif /* CONFIG_BOOT_CPU2 */
 
 __weak void soc_late_init_hook(void)
 {
