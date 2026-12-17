@@ -6,25 +6,31 @@
 #include <stdint.h>
 
 /*
- * Single source of truth for OTBN request timeouts. Kconfig is authoritative;
- * the fallback only covers builds that do not pass CONFIG_* through (e.g. a
- * bare library build), so the value cannot drift per translation unit.
+ * Single source of truth for OTBN timeouts. Kconfig is authoritative; the
+ * fallback only covers builds that do not pass CONFIG_* through (e.g. a bare
+ * library build), so the value cannot drift per translation unit.
  */
-#ifdef CONFIG_LS_OTBN_REQUEST_TIMEOUT_MS
-#define LS_OTBN_REQUEST_TIMEOUT_MS CONFIG_LS_OTBN_REQUEST_TIMEOUT_MS
+#ifdef CONFIG_LS_OTBN_SESSION_REQUEST_TIMEOUT_MS
+#define LS_OTBN_SESSION_REQUEST_TIMEOUT_MS CONFIG_LS_OTBN_SESSION_REQUEST_TIMEOUT_MS
 #else
-#define LS_OTBN_REQUEST_TIMEOUT_MS 120000
+#define LS_OTBN_SESSION_REQUEST_TIMEOUT_MS 120000
 #endif
 
-/* Seconds, for ls_otbn_session_acquire() (floor division by design). */
-#define LS_OTBN_SESSION_TIMEOUT_S (LS_OTBN_REQUEST_TIMEOUT_MS / 1000)
+/* Client-side outer bound for otbn_deleg_call(), independent of the local
+ * session-acquire timeout above. */
+#ifdef CONFIG_LS_OTBN_DELEG_REPLY_TIMEOUT_MS
+#define LS_OTBN_DELEG_REPLY_TIMEOUT_MS CONFIG_LS_OTBN_DELEG_REPLY_TIMEOUT_MS
+#else
+#define LS_OTBN_DELEG_REPLY_TIMEOUT_MS 120000
+#endif
 
 /*
  * Budget for the delegation server to acquire the local OTBN session for one
- * proxied request. Independent of LS_OTBN_REQUEST_TIMEOUT_MS on purpose: the
- * outer client reply wait keeps the long bound (dead peer), while a live peer
- * whose engine is busy locally must fail fast so the caller can fall back to
- * software. Kconfig is authoritative; the fallback covers bare library builds.
+ * proxied request. Independent of LS_OTBN_SESSION_REQUEST_TIMEOUT_MS on
+ * purpose: the outer client reply wait (LS_OTBN_DELEG_REPLY_TIMEOUT_MS) keeps
+ * the long bound (dead peer), while a live peer whose engine is busy locally
+ * must fail fast so the caller can fall back to software. Kconfig is
+ * authoritative; the fallback covers bare library builds.
  */
 #ifdef CONFIG_LS_OTBN_DELEG_SESSION_TIMEOUT_MS
 #define LS_OTBN_DELEG_SESSION_TIMEOUT_MS CONFIG_LS_OTBN_DELEG_SESSION_TIMEOUT_MS
@@ -44,7 +50,7 @@
  * follow the acquire-use-release pattern:
  *
  * @code
- * ret = ls_otbn_session_acquire(firmware_id, timeout);
+ * ret = ls_otbn_session_acquire(firmware_id, timeout_ms);
  * if (ret != 0) {
  *     // OTBN is busy or timeout expired
  * }
@@ -101,7 +107,7 @@ enum otbn_cmd_t
 #define OTBN_FIRMWARE_USER_BASE     0x100
 
 typedef uint32_t otbn_firmware_t;   /**< OTBN firmware identifier */
-typedef uint32_t otbn_timeout_s;    /**< Timeout in seconds for session acquire */
+typedef uint32_t otbn_timeout_ms;   /**< Session-acquire timeout in ms (0 = do not wait) */
 typedef uint32_t (*otbn_rand_cb)(void);
 
 typedef void (*otbn_done_callback_t )(void *param);
@@ -163,18 +169,21 @@ int ls_otbn_module_deinit(void);
  * timeout expires.
  *
  * @param firmware_id Identifier of the firmware to be loaded.
- * @param timeout     Maximum time to wait in seconds.
+ * @param timeout_ms  Maximum time to wait in milliseconds; 0 means do not
+ *                    wait (non-blocking acquire, which fails immediately if
+ *                    the session is held by another thread).
  *
  * @return 0 on success, -EBUSY if the session is already held by another
  *         thread or by the same thread, or if the timeout expires.
  */
-int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_s timeout);
+int ls_otbn_session_acquire(otbn_firmware_t firmware_id, otbn_timeout_ms timeout_ms);
 
 /**
  * @brief Acquire the OTBN session with the platform default timeout.
  *
- * Uses CONFIG_LS_OTBN_REQUEST_TIMEOUT_MS (the same knob as the delegation
- * proxy calls) so library and SoC callers cannot drift apart.
+ * Uses LS_OTBN_SESSION_REQUEST_TIMEOUT_MS (CONFIG_LS_OTBN_SESSION_REQUEST_TIMEOUT_MS,
+ * milliseconds) so library and SoC callers cannot drift apart. A value of 0
+ * means do not wait.
  */
 int ls_otbn_session_acquire_default(otbn_firmware_t firmware_id);
 
