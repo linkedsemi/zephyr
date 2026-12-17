@@ -32,8 +32,8 @@
 
 /* ECDSA is one round trip of a few ms; keep the same bound as the other
  * ECDSA family entry points (mbedtls_otbn_ecdsa_mbox.c). */
-/* One knob for every OTBN request that crosses a core/driver boundary. */
-#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
+/* Client-side outer bound for every delegated OTBN request. */
+#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_DELEG_REPLY_TIMEOUT_MS
 
 /* Occupancy marker in the descriptor's tail. The whole table is cleared at
  * init and unregister zeroes the descriptor, so 0 means "never written";
