@@ -41,8 +41,8 @@ LOG_MODULE_DECLARE(mbedtls_otbn_mbox, CONFIG_LINKEDSEMI_OTBN_LOG_LEVEL);
 
 #define MAX_OTBN_CURVE_LEN 48 /* P384 -> 384 bit == 48 byte */
 
-/* One knob for every OTBN request that crosses a core/driver boundary. */
-#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_REQUEST_TIMEOUT_MS
+/* Client-side outer bound for every delegated OTBN request. */
+#define OTBN_DELEG_TIMEOUT_ECDSA_MS LS_OTBN_DELEG_REPLY_TIMEOUT_MS
 
 /* Importing a peer result of a fixed curve size can only fail on allocation.
  * Report mbedtls's own code (BUFFER_TOO_SMALL is reserved for an input that
