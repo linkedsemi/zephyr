@@ -9,6 +9,31 @@
 
 &pinctrl {
     /* UART */
+    /* Disable states required by the NS16550/ls-uart drivers */
+    /omit-if-no-ref/pn03_disabled: pn03_disabled {
+        pinmux = <PN03>;
+    };
+    /omit-if-no-ref/pn04_disabled: pn04_disabled {
+        pinmux = <PN04>;
+    };
+    /omit-if-no-ref/pa12_disabled: pa12_disabled {
+        pinmux = <PA12>;
+    };
+    /omit-if-no-ref/pa13_disabled: pa13_disabled {
+        pinmux = <PA13>;
+    };
+    /omit-if-no-ref/pf13_disabled: pf13_disabled {
+        pinmux = <PF13>;
+    };
+    /omit-if-no-ref/pf14_disabled: pf14_disabled {
+        pinmux = <PF14>;
+    };
+    /omit-if-no-ref/pg06_disabled: pg06_disabled {
+        pinmux = <PG06>;
+    };
+    /omit-if-no-ref/pg08_disabled: pg08_disabled {
+        pinmux = <PG08>;
+    };
     /omit-if-no-ref/uart1_tx_pn04: uart1_tx_pn04 {
         pinmux = <UART1_TXD_FUNC1_IDX16_PINMUX_PN(04)>;
     };
@@ -298,27 +323,32 @@
 
 &uart1 {
     pinctrl-0 = <&uart1_tx_pn04 &uart1_rx_pn03>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pn03_disabled &pn04_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &uart3 {
     pinctrl-0 = <&uart3_tx_pn04 &uart3_rx_pn03>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pn03_disabled &pn04_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &uart4 {
     pinctrl-0 = <&uart4_tx_pa12 &uart4_rx_pa13>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pa12_disabled &pa13_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &uart6 {
     pinctrl-0 = <&uart6_tx_pf13 &uart6_rx_pf14>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pf13_disabled &pf14_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &uart7 {
     pinctrl-0 = <&uart7_tx_pg08 &uart7_rx_pg06>;
-    pinctrl-names = "default";
+    pinctrl-1 = <&pg08_disabled &pg06_disabled>;
+    pinctrl-names = "default", "disable";
 };
 
 &cap {
